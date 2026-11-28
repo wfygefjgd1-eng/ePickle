@@ -476,16 +476,15 @@ class _VideoPlayerPageState extends State<VideoPlayerPage> {
             if (showFFButton)
               Positioned(
                 left: 16,
-                bottom: 76,
+                bottom: Forward45Icon.landscapeBottom,
                 child: SafeArea(
                   child: GestureDetector(
                     onTap: widget.onFastForward,
                     child: Forward45Icon(
                       size: 84,
-                      color: Colors.white.withValues(alpha: 0.4),
-                      shadows: const [
-                        Shadow(color: Colors.black45, blurRadius: 4),
-                      ],
+                      color: Colors.white.withValues(
+                        alpha: Forward45Icon.idleAlpha,
+                      ),
                     ),
                   ),
                 ),
@@ -547,12 +546,15 @@ class _VideoPlayerPageState extends State<VideoPlayerPage> {
           // 竖屏：快进 45 秒按钮（半透明，无背景，左下角，图标 3 倍）
           Positioned(
             left: 10,
-            bottom: 80,
+            bottom: Forward45Icon.portraitBottom,
             child: SafeArea(
               child: showFFButton
                   ? _MinimalButton(
                       storageKey: 'ff_button_normal',
-                      defaultOffset: const Offset(10, 80),
+                      defaultOffset: const Offset(
+                        10,
+                        Forward45Icon.portraitBottom,
+                      ),
                       anchorBottom: true,
                       icon: Icons.fast_forward,
                       iconSize: 84,
@@ -863,10 +865,9 @@ class _MinimalButtonState extends State<_MinimalButton> {
                       size: widget.iconSize,
                       color: pressing
                           ? Colors.white.withValues(alpha: 0.9)
-                          : Colors.white.withValues(alpha: 0.4),
-                      shadows: const [
-                        Shadow(color: Colors.black45, blurRadius: 4),
-                      ],
+                          : Colors.white.withValues(
+                              alpha: Forward45Icon.idleAlpha,
+                            ),
                     )
                   : Icon(
                       widget.icon,

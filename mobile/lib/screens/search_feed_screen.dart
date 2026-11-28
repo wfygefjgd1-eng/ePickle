@@ -210,10 +210,11 @@ class _SearchFeedScreenState extends State<SearchFeedScreen>
         );
       case SearchSource.huangguo:
         final s = widget.site;
-        final base = (_settings?.huangguoDomain ??
-                s?.primaryHost ??
-                HuangGuoApi.defaultBase)
-            .replaceAll(RegExp(r'/$'), '');
+        final base =
+            (_settings?.huangguoDomain ??
+                    s?.primaryHost ??
+                    HuangGuoApi.defaultBase)
+                .replaceAll(RegExp(r'/$'), '');
         return {
           ...AppHttpHeaders.forMediaUrl(null, pageUrl: base),
           'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8',
@@ -785,9 +786,7 @@ class _SearchFeedScreenState extends State<SearchFeedScreen>
               title: item.title,
               durationSec: 0,
               thumb: item.thumb,
-              streams: [
-                StreamQuality(width: 1280, height: 720, url: lmDirect),
-              ],
+              streams: [StreamQuality(width: 1280, height: 720, url: lmDirect)],
             ),
           );
         }
@@ -796,8 +795,10 @@ class _SearchFeedScreenState extends State<SearchFeedScreen>
           return context.read<LangmeiApi>().getVideoDetail(lmSite, url);
         }
         // 无站点配置（自定义解析入口兜底）：LangmeiApi 无状态，可临时构造。
-        return LangmeiApi()
-            .getVideoDetail(SiteDef.customFromUrl(url, parserId: 'langmei'), url);
+        return LangmeiApi().getVideoDetail(
+          SiteDef.customFromUrl(url, parserId: 'langmei'),
+          url,
+        );
       case SearchSource.ph:
         return context.read<PhubApi>().getVideoDetail(url);
       case SearchSource.generic:
@@ -973,8 +974,9 @@ class _SearchFeedScreenState extends State<SearchFeedScreen>
       setState(() => _browserPageUrl = null);
     }
     // 归一化续播点：Duration.zero 等价于"从头播"，按无续播处理。
-    final resume =
-        (resumeFrom != null && resumeFrom > Duration.zero) ? resumeFrom : null;
+    final resume = (resumeFrom != null && resumeFrom > Duration.zero)
+        ? resumeFrom
+        : null;
 
     VideoPlayerController? preloaded;
     VideoDetail? preloadDetail;
@@ -1254,16 +1256,20 @@ class _SearchFeedScreenState extends State<SearchFeedScreen>
     // 给本条更大的原生重试预算（22s/3 候选），打破"条条跳网页"级联。
     final nativeRetryBoost = _webviewFallbackStreak >= 1;
     final playerDeadline = DateTime.now().add(
-      nativeRetryBoost ? const Duration(seconds: 22) : const Duration(seconds: 14),
+      nativeRetryBoost
+          ? const Duration(seconds: 22)
+          : const Duration(seconds: 14),
     );
     final maxCandidates = nativeRetryBoost ? 3 : 2;
     // Try at most the top-2 candidates. The first is preferred (sorted by
     // quality); the second is a safety net for either (a) the first stream
     // returned a preview/teaser clip, or (b) init transiently failed. Going
     // beyond 2 wastes up to 8s per attempt before the user gives up.
-    for (var i = 0;
-        player == null && i < candidates.length && i < maxCandidates;
-        i++) {
+    for (
+      var i = 0;
+      player == null && i < candidates.length && i < maxCandidates;
+      i++
+    ) {
       final c = candidates[i];
       if (seq != _seq || !_canRun) {
         await player?.dispose();
@@ -1466,17 +1472,19 @@ class _SearchFeedScreenState extends State<SearchFeedScreen>
       _detailCache[index] = prewarmed;
       return Future.value(prewarmed);
     }
-    final future = _fetchDetail(url, item: item).then((d) {
-      _inflightDetails.remove(index);
-      if (mounted && index < _items.length && _items[index].url == url) {
-        _detailCache[index] = d;
-        _maybeExpandSeries(item, index);
-      }
-      return d;
-    }).catchError((Object e) {
-      _inflightDetails.remove(index);
-      throw e;
-    });
+    final future = _fetchDetail(url, item: item)
+        .then((d) {
+          _inflightDetails.remove(index);
+          if (mounted && index < _items.length && _items[index].url == url) {
+            _detailCache[index] = d;
+            _maybeExpandSeries(item, index);
+          }
+          return d;
+        })
+        .catchError((Object e) {
+          _inflightDetails.remove(index);
+          throw e;
+        });
     _inflightDetails[index] = future;
     return future;
   }
@@ -1492,8 +1500,10 @@ class _SearchFeedScreenState extends State<SearchFeedScreen>
     if (detail.browserPlaybackUrl?.isNotEmpty != true) return detail;
     if (!_browserOnlyRetried.add(item.url)) return detail;
     try {
-      final fresh = await _fetchDetail(item.url, item: item)
-          .timeout(const Duration(seconds: 5));
+      final fresh = await _fetchDetail(
+        item.url,
+        item: item,
+      ).timeout(const Duration(seconds: 5));
       if (fresh.streams.isNotEmpty &&
           !fresh.countryBlocked &&
           !fresh.unavailable) {
@@ -1585,8 +1595,8 @@ class _SearchFeedScreenState extends State<SearchFeedScreen>
         if (detail == null) return;
         if (detail.countryBlocked || detail.unavailable) return;
         final cap = _effectiveQualityCap;
-        final stream = PlaybackHelpers.pickStream(detail, cap) ??
-            detail.bestStream;
+        final stream =
+            PlaybackHelpers.pickStream(detail, cap) ?? detail.bestStream;
         if (stream == null) return;
         if (slot.index == index &&
             slot.controller != null &&
@@ -1853,8 +1863,10 @@ class _SearchFeedScreenState extends State<SearchFeedScreen>
       }
       if (shown == null) return;
       _lastGoodPos = shown;
-      _slider.value =
-          (shown.inMilliseconds / dur.inMilliseconds).clamp(0.0, 1.0);
+      _slider.value = (shown.inMilliseconds / dur.inMilliseconds).clamp(
+        0.0,
+        1.0,
+      );
       _curTime.value = PlaybackHelpers.fmtDuration(shown);
       final t = PlaybackHelpers.fmtDuration(dur);
       if (t != _totalTime.value) _totalTime.value = t;
@@ -1934,8 +1946,10 @@ class _SearchFeedScreenState extends State<SearchFeedScreen>
     final t = total;
     if (t == null) return;
     if (t.inMilliseconds > 0) {
-      _slider.value =
-          (target.inMilliseconds / t.inMilliseconds).clamp(0.0, 1.0);
+      _slider.value = (target.inMilliseconds / t.inMilliseconds).clamp(
+        0.0,
+        1.0,
+      );
     }
     _curTime.value = PlaybackHelpers.fmtDuration(target);
   }
@@ -2038,7 +2052,8 @@ class _SearchFeedScreenState extends State<SearchFeedScreen>
     final duration = c.value.duration;
     // 快进基准必须是可信播放头：seek 换段期间平台会报 ~0，用它算 +45s 会把
     // 正在中段看的视频原地拉回开头附近。
-    final currentPos = PlaybackHelpers.playhead(
+    final currentPos =
+        PlaybackHelpers.playhead(
           c.value.position,
           duration: duration,
           lastGood: _lastGoodPos,
@@ -2614,16 +2629,20 @@ class _SearchFeedScreenState extends State<SearchFeedScreen>
                   // 竖屏：快进 45 秒按钮（半透明，无背景，左下角，图标 3 倍）
                   Positioned(
                     left: 10,
-                    bottom: 80,
+                    bottom: Forward45Icon.portraitBottom,
                     child: SafeArea(
                       child: showFFButton
                           ? _MinimalButton(
                               storageKey: 'search_ff_button_normal',
-                              defaultOffset: const Offset(10, 80),
+                              defaultOffset: const Offset(
+                                10,
+                                Forward45Icon.portraitBottom,
+                              ),
                               icon: Icons.fast_forward,
                               iconSize: 84,
                               numeral: '45',
-                              iconAlpha: 0.4,
+                              iconAlpha: Forward45Icon.idleAlpha,
+                              showShadow: false,
                               onTap: _fastForward,
                             )
                           : const SizedBox.shrink(),

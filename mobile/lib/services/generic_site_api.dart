@@ -3588,7 +3588,6 @@ class GenericSiteApi {
           // 其余标签按 XNXX 标签页/搜索页处理：/tags/{name}/ 或 /search/{name}/。
           (b) => '$b/tags/$tagId/${p > 1 ? '$p' : ''}',
           (b) => '$b/search/$tagId/${p > 1 ? '$p' : ''}',
-          (b) => '$b/search/hot/$p',
         ];
       case 'xhamster':
         return [
@@ -3607,7 +3606,6 @@ class GenericSiteApi {
           // 含视频卡片），直接用它当 hot。
           if (tagId == 'hot') (b) => '$b/?page=$p',
           (b) => '$b/categories/$tagId/$p',
-          (b) => '$b/?page=$p',
         ];
       case 'eporner':
         // 2026-11 实测：分类页是 /cat/{slug}/，第 2 页起 /cat/{slug}/{page}/。
@@ -3621,8 +3619,6 @@ class GenericSiteApi {
             (b) => '$b/best-videos/${p > 1 ? '$p/' : ''}',
           (b) => '$b/cat/$tagId/${p > 1 ? '$p/' : ''}',
           (b) => '$b/cat/$tagId/',
-          (b) => '$b/popular-videos/$p/',
-          (b) => '$b/',
         ];
       case 'jable':
         return [
@@ -3834,8 +3830,6 @@ class GenericSiteApi {
           if (tagId == 'hot') (b) => '$b/mostviewed?page=$p',
           (b) => '$b/redtube/$tagId?page=$p',
           (b) => '$b/redtube/$tagId',
-          (b) => '$b/?page=$p',
-          (b) => '$b/',
         ];
       case 'youporn':
         return [
@@ -3873,8 +3867,6 @@ class GenericSiteApi {
           if (tagId == 'hot') (b) => '$b/?page=$p',
           (b) => '$b/search.php?what=$tagId&page=$p',
           (b) => '$b/categories/$tagId/?page=$p',
-          (b) => '$b/popular/?page=$p',
-          (b) => '$b/',
         ];
       case 'our55':
       case 'xqq88':
@@ -5284,6 +5276,9 @@ class GenericSiteApi {
       // 例外：faphouse（fhgte 卡 301 落点）的正片路径是
       // .../long_trailers/{q}.mp4——字面含 "trailers" 但确实是主视频，
       // 不能被防预告片过滤误杀（曾导致 iXXX 货架 40% 卡"无可播放"）。
+      final mediaPath = Uri.tryParse(url)?.path.toLowerCase() ?? '';
+      // HTML embed metadata must fall through to the iframe resolver.
+      if (mediaPath.endsWith('.html') || mediaPath.endsWith('.htm')) return;
       if (low.contains('.js') ||
           low.contains('.css') ||
           low.contains('favicon') ||

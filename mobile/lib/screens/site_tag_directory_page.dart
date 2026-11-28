@@ -4,6 +4,9 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../models/video_item.dart';
+import '../services/site_tag_feed.dart';
+import '../services/feed_list_cache.dart';
+import '../widgets/mirror_picker.dart';
 import '../services/generic_site_api.dart';
 import '../services/huangguo_api.dart';
 import '../services/mitao_api.dart';
@@ -48,8 +51,7 @@ class _SiteTagDirectoryPageState extends State<SiteTagDirectoryPage> {
   void initState() {
     super.initState();
     _scroll.addListener(_onScroll);
-    // 进入页面即自动选中第一个标签并加载（此前必须手动点标签才出内容，
-    // 「直达标签页」开关开启后卡片直接落进本页，空白货架会被误认为故障）。
+    // 站点直接进入分类目录，首帧自动加载第一个标签。
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || _selected != null) return;
       final tags = _tags;
@@ -84,7 +86,12 @@ class _SiteTagDirectoryPageState extends State<SiteTagDirectoryPage> {
       _error = null;
     });
     try {
-      final raw = await _fetchItems(api, tag, page: 1, exclude: const {});
+      final cacheKey = 'directory_${widget.site.id}_${tag.id}';
+      final cached = FeedListCache.take(cacheKey);
+      FeedListCache.clear(cacheKey);
+      final raw = cached?.sourcePage == 1
+          ? List<VideoItem>.from(cached!.items)
+          : await _fetchItems(api, tag, page: 1, exclude: const {});
       if (!mounted || generation != _generation) return;
       setState(() {
         _items = raw;
@@ -153,8 +160,7 @@ class _SiteTagDirectoryPageState extends State<SiteTagDirectoryPage> {
       final titles = <String>[
         for (var i = start; i < _items.length; i++) _items[i].title,
       ];
-      final translated =
-          await context.read<Translator>().batchEnToZh(titles);
+      final translated = await context.read<Translator>().batchEnToZh(titles);
       if (!mounted || generation != _generation) return;
       setState(() {
         for (var i = 0; i < translated.length; i++) {
@@ -173,192 +179,13 @@ class _SiteTagDirectoryPageState extends State<SiteTagDirectoryPage> {
     SiteTag tag, {
     required int page,
     required Set<String> exclude,
-  }) {
-    switch (widget.site.parserId ?? widget.site.id) {
-      case 'pornhub':
-        if (tag.id == 'hot' || tag.id == 'popular' || tag.id == 'best') {
-          return context.read<PhubApi>().fetchRecommend(
-                limit: 40,
-                exclude: exclude,
-              );
-        }
-        if (tag.id == 'asian') {
-          return context.read<PhubApi>().fetchAsian(
-                limit: 40,
-                exclude: exclude,
-              );
-        }
-        return context.read<PhubApi>().search(_queryForTag(tag.id), page: page);
-      case 'xvideos':
-        if (tag.id == 'hot' || tag.id == 'popular' || tag.id == 'best') {
-          return context.read<XvideosApi>().fetchFeed(
-                limit: 40,
-                exclude: exclude,
-              );
-        }
-        return context
-            .read<XvideosApi>()
-            .search(_queryForTag(tag.id), page: page);
-      case 'mitao':
-        if (tag.id == 'hot' || tag.id == 'popular' || tag.id == 'best') {
-          return context.read<MitaoApi>().fetchZhong(
-                limit: 40,
-                exclude: exclude,
-              );
-        }
-        return context
-            .read<MitaoApi>()
-            .search(_queryForTag(tag.id), page: page);
-      case 'huangguo':
-        return context.read<HuangGuoApi>().fetchFeed(
-              tagId: tag.id,
-              page: page,
-              limit: 40,
-              exclude: exclude,
-            );
-      default:
-        return api.fetchFeed(
-          widget.site,
-          tagId: tag.id,
-          page: page,
-          limit: 40,
-          exclude: exclude,
-        );
-    }
-  }
-
-  String _queryForTag(String id) => switch (id) {
-        'new' => 'new',
-        'asian' => 'asian',
-        'amateur' => 'amateur',
-        'couples' => 'couple',
-        'mature' => 'mature',
-        'japanese' => 'japanese',
-        'chinese' => 'chinese',
-        'korean' => 'korean',
-        'cosplay' => 'cosplay',
-        'massage' => 'massage',
-        'office' => 'office',
-        'uniform' => 'uniform',
-        'story' => 'story',
-        'short' => 'short',
-        'long' => 'long',
-        'hd' => 'HD',
-        'big-ass' => 'big ass',
-        'big-tits' => 'big tits',
-        'big-dick' => 'big dick',
-        'small-tits' => 'small tits',
-        'red-head' => 'redhead',
-        'step-fantasy' => 'step fantasy',
-        'old-young' => 'old and young',
-        'rough-sex' => 'rough sex',
-        'solo-female' => 'solo female',
-        'solo-male' => 'solo male',
-        'pussy-licking' => 'pussy licking',
-        'behind-the-scenes' => 'behind the scenes',
-        'role-play' => 'role play',
-        'cum-in-mouth' => 'cum in mouth',
-        'facial' => 'facial',
-        'handjob' => 'handjob',
-        'blowjob' => 'blowjob',
-        'footjob' => 'footjob',
-        'creampie' => 'creampie',
-        'anal' => 'anal',
-        'lesbian' => 'lesbian',
-        'hentai' => 'hentai',
-        'milf' => 'milf',
-        'ebony' => 'ebony',
-        'latina' => 'latina',
-        'indian' => 'indian',
-        'russian' => 'russian',
-        'french' => 'french',
-        'german' => 'german',
-        'italian' => 'italian',
-        'brazilian' => 'brazilian',
-        'thai' => 'thai',
-        'vietnamese' => 'vietnamese',
-        'filipina' => 'filipina',
-        'teens' => 'teens',
-        'teen' => 'teen',
-        'bbw' => 'bbw',
-        'chubby' => 'chubby',
-        'pov' => 'pov',
-        'threesome' => 'threesome',
-        'gangbang' => 'gangbang',
-        'squirt' => 'squirt',
-        'fetish' => 'fetish',
-        'bondage' => 'bondage',
-        'bdsm' => 'bdsm',
-        'tattoo' => 'tattoo',
-        'vr' => 'vr',
-        'webcam' => 'webcam',
-        'vintage' => 'vintage',
-        'public' => 'public',
-        'orgy' => 'orgy',
-        'toys' => 'toys',
-        'striptease' => 'striptease',
-        'transgender' => 'transgender',
-        'interracial' => 'interracial',
-        'bukkake' => 'bukkake',
-        'cuckold' => 'cuckold',
-        'compilation' => 'compilation',
-        'casting' => 'casting',
-        'celebrity' => 'celebrity',
-        'pornstar' => 'pornstar',
-        'petite' => 'petite',
-        'blonde' => 'blonde',
-        'brunette' => 'brunette',
-        'redhead' => 'redhead',
-        'funny' => 'funny',
-        'reality' => 'reality',
-        'party' => 'party',
-        'school' => 'school',
-        'hospital' => 'hospital',
-        'nurse' => 'nurse',
-        'teacher' => 'teacher',
-        'doctor' => 'doctor',
-        'pregnant' => 'pregnant',
-        'hairy' => 'hairy',
-        'shaven' => 'shaven',
-        'feet' => 'feet',
-        'foot-fetish' => 'foot fetish',
-        'smoking' => 'smoking',
-        'stockings' => 'stockings',
-        'lingerie' => 'lingerie',
-        'latex' => 'latex',
-        'masturbation' => 'masturbation',
-        'solo' => 'solo',
-        'group' => 'group',
-        'group-sex' => 'group sex',
-        'double-penetration' => 'double penetration',
-        'fisting' => 'fisting',
-        'deepthroat' => 'deep throat',
-        'deep-throat' => 'deep throat',
-        'verified-amateurs' => 'verified amateurs',
-        'uncensored-hentai' => 'uncensored hentai',
-        'euro' => 'european',
-        'pissing' => 'pissing',
-        'golden-shower' => 'golden shower',
-        'gang-bang' => 'gang bang',
-        'milf-lesbian' => 'milf lesbian',
-        'asian-lesbian' => 'asian lesbian',
-        'anal-lesbian' => 'anal lesbian',
-        'granny' => 'granny',
-        'cougar' => 'cougar',
-        'older-woman' => 'older woman',
-        'mother-daughter' => 'mother and daughter',
-        'sister' => 'sister',
-        'family' => 'family',
-        'incest' => 'incest',
-        'stepmom' => 'stepmom',
-        'stepfather' => 'stepfather',
-        'cartoon' => 'cartoon',
-        '3d' => '3d',
-        'animated' => 'animated',
-        'game' => 'game',
-        'celebrities' => 'celebrities',
-        _ => id,
-      };
+  }) => SiteTagFeed(
+    generic: api,
+    phub: context.read<PhubApi>(),
+    xvideos: context.read<XvideosApi>(),
+    mitao: context.read<MitaoApi>(),
+    huangguo: context.read<HuangGuoApi>(),
+  ).fetch(widget.site, tag, page: page, exclude: exclude);
 
   SearchSource get _playbackSource =>
       switch (widget.site.parserId ?? widget.site.id) {
@@ -374,77 +201,88 @@ class _SiteTagDirectoryPageState extends State<SiteTagDirectoryPage> {
     return Scaffold(
       backgroundColor: const Color(0xFF121212),
       appBar: AppBar(
-        automaticallyImplyLeading: false,
-        title: Row(children: [
-          SiteLogo(site: widget.site, size: 26),
-          const SizedBox(width: 8),
-          Expanded(child: Text('\u6807\u7b7e \u00b7 ${widget.site.name}')),
-        ]),
+        automaticallyImplyLeading: true,
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.language),
+            tooltip: '切换域名',
+            onPressed: () => showMirrorPickerSheet(context, widget.site),
+          ),
+        ],
+        title: Row(
+          children: [
+            SiteLogo(site: widget.site, size: 26),
+            const SizedBox(width: 8),
+            Expanded(child: Text('\u6807\u7b7e \u00b7 ${widget.site.name}')),
+          ],
+        ),
       ),
       // 标签竖排靠左、可上下滑动，右侧显示所选标签的内容。
       // （v2.8.26 恢复：v2.8.20 曾把窄屏改成顶部横排，用户要求改回。）
-      body: Row(children: [
-        SizedBox(width: 92, child: _buildTagRail()),
-        const VerticalDivider(width: 1, color: Colors.white10),
-        Expanded(child: _buildResults()),
-      ]),
+      body: Row(
+        children: [
+          SizedBox(width: 92, child: _buildTagRail()),
+          const VerticalDivider(width: 1, color: Colors.white10),
+          Expanded(child: _buildResults()),
+        ],
+      ),
     );
   }
 
   Widget _buildTagRail() => ListView.separated(
-        padding: EdgeInsets.fromLTRB(
-          8,
-          10,
-          8,
-          180 + MediaQuery.viewPaddingOf(context).bottom,
-        ),
-        itemCount: _tags.length,
-        separatorBuilder: (_, __) => const SizedBox(height: 7),
-        itemBuilder: (_, i) {
-          final tag = _tags[i];
-          final selected = tag.id == _selected?.id;
-          return InkWell(
+    padding: EdgeInsets.fromLTRB(
+      8,
+      10,
+      8,
+      24 + MediaQuery.viewPaddingOf(context).bottom,
+    ),
+    itemCount: _tags.length,
+    separatorBuilder: (_, __) => const SizedBox(height: 7),
+    itemBuilder: (_, i) {
+      final tag = _tags[i];
+      final selected = tag.id == _selected?.id;
+      return InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: () => _select(tag),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 160),
+          height: 62,
+          decoration: BoxDecoration(
+            color: selected ? const Color(0x33FF6B35) : const Color(0xFF242424),
             borderRadius: BorderRadius.circular(12),
-            onTap: () => _select(tag),
-            child: AnimatedContainer(
-              duration: const Duration(milliseconds: 160),
-              height: 62,
-              decoration: BoxDecoration(
-                color: selected
-                    ? const Color(0x33FF6B35)
-                    : const Color(0xFF242424),
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(
-                    color: selected ? const Color(0xFFFF6B35) : Colors.white10),
-              ),
-              child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Icon(
-                        selected ? tag.iconSelected : tag.icon,
-                        size: 21,
-                        color: selected
-                            ? const Color(0xFFFF6B35)
-                            : Colors.white70),
-                    const SizedBox(height: 3),
-                    _buildTagLabel(tag),
-                  ]),
+            border: Border.all(
+              color: selected ? const Color(0xFFFF6B35) : Colors.white10,
             ),
-          );
-        },
+          ),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(
+                selected ? tag.iconSelected : tag.icon,
+                size: 21,
+                color: selected ? const Color(0xFFFF6B35) : Colors.white70,
+              ),
+              const SizedBox(height: 3),
+              _buildTagLabel(tag),
+            ],
+          ),
+        ),
       );
+    },
+  );
 
   Widget _buildTagLabel(SiteTag tag) => Text(
-        tag.label,
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        style: const TextStyle(color: Colors.white, fontSize: 11),
-      );
+    tag.label,
+    maxLines: 1,
+    overflow: TextOverflow.ellipsis,
+    style: const TextStyle(color: Colors.white, fontSize: 11),
+  );
 
   Widget _buildResults() {
     if (_loading) {
       return const Center(
-          child: CircularProgressIndicator(color: Color(0xFFFF6B35)));
+        child: CircularProgressIndicator(color: Color(0xFFFF6B35)),
+      );
     }
     if (_error != null) {
       return Center(
@@ -453,9 +291,11 @@ class _SiteTagDirectoryPageState extends State<SiteTagDirectoryPage> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Text(_error!,
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(color: Colors.white60)),
+              Text(
+                _error!,
+                textAlign: TextAlign.center,
+                style: const TextStyle(color: Colors.white60),
+              ),
               const SizedBox(height: 14),
               FilledButton.icon(
                 onPressed: () {
@@ -478,39 +318,42 @@ class _SiteTagDirectoryPageState extends State<SiteTagDirectoryPage> {
     }
     if (_selected == null) {
       return const Center(
-          child: Text('\u9009\u62e9\u6807\u7b7e\u67e5\u770b\u5185\u5bb9',
-              style: TextStyle(color: Colors.white54)));
+        child: Text(
+          '\u9009\u62e9\u6807\u7b7e\u67e5\u770b\u5185\u5bb9',
+          style: TextStyle(color: Colors.white54),
+        ),
+      );
     }
     return ListView.builder(
       controller: _scroll,
       padding: EdgeInsets.only(
         top: 6,
-        bottom: 180 + MediaQuery.viewPaddingOf(context).bottom,
+        bottom: 24 + MediaQuery.viewPaddingOf(context).bottom,
       ),
       itemCount: _items.length + 1,
       itemBuilder: (_, i) {
         if (i == _items.length) {
           if (_loadingMore) {
             return const Padding(
-                padding: EdgeInsets.all(18),
-                child: Center(
-                    child:
-                        CircularProgressIndicator(color: Color(0xFFFF6B35))));
+              padding: EdgeInsets.all(18),
+              child: Center(
+                child: CircularProgressIndicator(color: Color(0xFFFF6B35)),
+              ),
+            );
           }
           return Padding(
             padding: const EdgeInsets.all(18),
             child: Center(
-                child: Text(
-                    _hasMore
-                        ? '\u7ee7\u7eed\u4e0b\u6ed1\u52a0\u8f7d'
-                        : '\u5df2\u6ca1\u6709\u66f4\u591a\u5185\u5bb9',
-                    style: const TextStyle(color: Colors.white38))),
+              child: Text(
+                _hasMore
+                    ? '\u7ee7\u7eed\u4e0b\u6ed1\u52a0\u8f7d'
+                    : '\u5df2\u6ca1\u6709\u66f4\u591a\u5185\u5bb9',
+                style: const TextStyle(color: Colors.white38),
+              ),
+            ),
           );
         }
-        return VideoCard(
-          item: _items[i],
-          onTap: () => _openPlayer(i),
-        );
+        return VideoCard(item: _items[i], onTap: () => _openPlayer(i));
       },
     );
   }

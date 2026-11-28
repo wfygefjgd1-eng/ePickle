@@ -184,6 +184,7 @@ void main() {
         pageUrl: '''
           <title>VAIAV-009 Alinya 巨乳AI女神异世沦陷</title>
           <iframe id="video" src="/embed/949931.html" allowfullscreen></iframe>
+          <meta property="og:video" content="https://www.qinav.com/embed/949931.html">
         ''',
         embedUrl: '''
           <div id="dplayer"></div>

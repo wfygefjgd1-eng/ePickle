@@ -34,8 +34,8 @@ class HuangGuoApi implements ShortDramaApi {
   static const _singleRequestTimeout = Duration(seconds: 10);
 
   HuangGuoApi({AppSettings? settings, Dio? dio, CancelToken? cancelToken})
-      : _cancelToken = cancelToken ?? CancelToken(),
-        _dio = dio ?? AppHttpClient.create() {
+    : _cancelToken = cancelToken ?? CancelToken(),
+      _dio = dio ?? AppHttpClient.create() {
     _settings = settings;
     _dio.interceptors.add(
       InterceptorsWrapper(
@@ -171,6 +171,9 @@ class HuangGuoApi implements ShortDramaApi {
   String _listUrlFor(String tagId, int page) {
     final p = page < 1 ? 1 : page;
     return switch (tagId) {
+      'original' => '$base/original/${p > 1 ? '$p/' : ''}',
+      'newest' => '$base/newest${p > 1 ? '/$p/' : ''}',
+      'featured' => '$base/recommend${p > 1 ? '/$p/' : ''}',
       'duanju' => '$base/ai-duanju/${p > 1 ? '$p/' : ''}',
       'manju' => '$base/ai-manju/${p > 1 ? '$p/' : ''}',
       'huanlian' => '$base/ai-huanlian/${p > 1 ? '$p/' : ''}',
@@ -212,8 +215,11 @@ class HuangGuoApi implements ShortDramaApi {
     } catch (e) {
       if (e is DioException && CancelToken.isCancel(e)) rethrow;
       // 首页/排行/专题无分页，翻页时退回短剧列表，避免空翻页。
-      if (page > 1 && tagId != 'duanju' && tagId != 'manju' &&
-          tagId != 'huanlian' && tagId != 'mogai') {
+      if (page > 1 &&
+          tagId != 'duanju' &&
+          tagId != 'manju' &&
+          tagId != 'huanlian' &&
+          tagId != 'mogai') {
         try {
           final html = await _getHtml(
             '$base/ai-duanju/${page > 1 ? '$page/' : ''}',
@@ -247,9 +253,9 @@ class HuangGuoApi implements ShortDramaApi {
   List<VideoItem> _parseList(String html, Set<String> seen) {
     // 频道页只取当前激活面板（第一个网格），避免串入热播/随机等面板内容。
     if (html.contains('hg-channel-page')) {
-      final grids = RegExp(r'<div class="hg-card-grid[^"]*"')
-          .allMatches(html)
-          .toList();
+      final grids = RegExp(
+        r'<div class="hg-card-grid[^"]*"',
+      ).allMatches(html).toList();
       if (grids.isNotEmpty) {
         final gStart = grids.first.start;
         final gEnd = grids.length > 1 ? grids[1].start : html.length;
@@ -304,14 +310,16 @@ class HuangGuoApi implements ShortDramaApi {
         r'''hg-drama-card__episode[^>]*>\s*([^<]{1,40})<''',
       ).firstMatch(ctx)?.group(1)?.trim();
 
-      out.add(VideoItem(
-        url: '$base/video/$id/',
-        title: title,
-        duration: '-',
-        thumb: thumb == null ? null : _abs(thumb),
-        score: score,
-        badge: badge,
-      ));
+      out.add(
+        VideoItem(
+          url: '$base/video/$id/',
+          title: title,
+          duration: '-',
+          thumb: thumb == null ? null : _abs(thumb),
+          score: score,
+          badge: badge,
+        ),
+      );
     }
 
     // 首页“为你推荐”分类条目。
@@ -323,9 +331,9 @@ class HuangGuoApi implements ShortDramaApi {
       if (!seen.add(id)) continue;
       final ctx = m.group(0)!;
       final title = _cleanTitle(
-        RegExp(r'''hg-category-item__title">\s*([^<]{2,120})<''')
-            .firstMatch(ctx)
-            ?.group(1) ??
+        RegExp(
+              r'''hg-category-item__title">\s*([^<]{2,120})<''',
+            ).firstMatch(ctx)?.group(1) ??
             '',
       );
       if (title.length < 2) continue;
@@ -339,12 +347,14 @@ class HuangGuoApi implements ShortDramaApi {
         thumb = t;
         break;
       }
-      out.add(VideoItem(
-        url: '$base/video/$id/',
-        title: title,
-        duration: '-',
-        thumb: thumb == null ? null : _abs(thumb),
-      ));
+      out.add(
+        VideoItem(
+          url: '$base/video/$id/',
+          title: title,
+          duration: '-',
+          thumb: thumb == null ? null : _abs(thumb),
+        ),
+      );
     }
     return out;
   }
@@ -352,19 +362,16 @@ class HuangGuoApi implements ShortDramaApi {
   /// 解析单个卡片网格里的 hg-drama-card（data-track-id/title + 卡片内封面/角标）。
   List<VideoItem> _parseCardGrid(String seg, Set<String> seen) {
     final out = <VideoItem>[];
-    final cards = RegExp(r'<div class="hg-drama-card"[^>]*>')
-        .allMatches(seg)
-        .toList();
+    final cards = RegExp(
+      r'<div class="hg-drama-card"[^>]*>',
+    ).allMatches(seg).toList();
     for (var i = 0; i < cards.length; i++) {
       final start = cards[i].start;
       final end = i + 1 < cards.length
           ? cards[i + 1].start
           : (start + 2400).clamp(start, seg.length);
       // Cap, don't skip: sparse grids must not drop cards.
-      final ctx = seg.substring(
-        start,
-        end > start + 2400 ? start + 2400 : end,
-      );
+      final ctx = seg.substring(start, end > start + 2400 ? start + 2400 : end);
       final idm = RegExp(r'data-track-id="(\d+)"').firstMatch(ctx);
       if (idm == null) continue;
       final id = idm.group(1)!;
@@ -397,14 +404,16 @@ class HuangGuoApi implements ShortDramaApi {
         r'''hg-drama-card__episode[^>]*>\s*([^<]{1,40})<''',
       ).firstMatch(ctx)?.group(1)?.trim();
 
-      out.add(VideoItem(
-        url: '$base/video/$id/',
-        title: title,
-        duration: '-',
-        thumb: thumb == null ? null : _abs(thumb),
-        score: score,
-        badge: badge,
-      ));
+      out.add(
+        VideoItem(
+          url: '$base/video/$id/',
+          title: title,
+          duration: '-',
+          thumb: thumb == null ? null : _abs(thumb),
+          score: score,
+          badge: badge,
+        ),
+      );
     }
     return out;
   }
@@ -412,14 +421,16 @@ class HuangGuoApi implements ShortDramaApi {
   /// 专题首页（/topics/）：hg-topic-card 列表。
   List<VideoItem> _parseTopicCards(String html) {
     final out = <VideoItem>[];
-    final cardRe = RegExp(r'''<a class="hg-topic-card" href="([^"]+)"[\s\S]*?</a>''');
+    final cardRe = RegExp(
+      r'''<a class="hg-topic-card" href="([^"]+)"[\s\S]*?</a>''',
+    );
     for (final m in cardRe.allMatches(html)) {
       final ctx = m.group(0)!;
       final href = m.group(1)!.replaceAll(r'\/', '/');
       final title = _cleanTitle(
-        RegExp(r'''hg-topic-card__title">\s*([^<]{2,120})<''')
-            .firstMatch(ctx)
-            ?.group(1) ??
+        RegExp(
+              r'''hg-topic-card__title">\s*([^<]{2,120})<''',
+            ).firstMatch(ctx)?.group(1) ??
             '',
       );
       if (title.length < 2) continue;
@@ -433,12 +444,14 @@ class HuangGuoApi implements ShortDramaApi {
         thumb = t;
         break;
       }
-      out.add(VideoItem(
-        url: _abs(href),
-        title: title,
-        duration: '-',
-        thumb: thumb == null ? null : _abs(thumb),
-      ));
+      out.add(
+        VideoItem(
+          url: _abs(href),
+          title: title,
+          duration: '-',
+          thumb: thumb == null ? null : _abs(thumb),
+        ),
+      );
     }
     return out;
   }
@@ -459,8 +472,9 @@ class HuangGuoApi implements ShortDramaApi {
     final thumbs = <String, String>{};
     final scores = <String, String>{};
     final badges = <String, String>{};
-    final hrefRe =
-        RegExp(r'''href\s*=\s*["'](/(?:detail|video)/(\d+)/?)["']''');
+    final hrefRe = RegExp(
+      r'''href\s*=\s*["'](/(?:detail|video)/(\d+)/?)["']''',
+    );
     for (final m in hrefRe.allMatches(html)) {
       final id = m.group(2)!;
       if (thumbs.containsKey(id) &&
@@ -500,14 +514,16 @@ class HuangGuoApi implements ShortDramaApi {
     final out = <VideoItem>[];
     void addItem(String id, String name) {
       if (!seen.add(id)) return;
-      out.add(VideoItem(
-        url: '$base/video/$id/',
-        title: name,
-        duration: '-',
-        thumb: thumbs[id] == null ? null : _abs(thumbs[id]!),
-        score: scores[id],
-        badge: badges[id],
-      ));
+      out.add(
+        VideoItem(
+          url: '$base/video/$id/',
+          title: name,
+          duration: '-',
+          thumb: thumbs[id] == null ? null : _abs(thumbs[id]!),
+          score: scores[id],
+          badge: badges[id],
+        ),
+      );
     }
 
     // 2) 标题/链接优先走 JSON-LD ItemList（name + url 成对，最干净）。
@@ -552,9 +568,7 @@ class HuangGuoApi implements ShortDramaApi {
         }
       }
       if (bestTitle == null) {
-        for (final t in RegExp(
-          r'>\s*([^<>]{4,120})\s*<',
-        ).allMatches(ctx)) {
+        for (final t in RegExp(r'>\s*([^<>]{4,120})\s*<').allMatches(ctx)) {
           final t2 = _cleanTitle(t.group(1)!);
           if (!_isGoodTitle(t2) || _isNavNoise(t2)) continue;
           final s = _titleScore(t2);
@@ -583,8 +597,8 @@ class HuangGuoApi implements ShortDramaApi {
     var pageUrl = seriesId == null
         ? url
         : (epFromUrl != null
-            ? '$base/video/$seriesId/ep-$epFromUrl/'
-            : '$base/video/$seriesId/');
+              ? '$base/video/$seriesId/ep-$epFromUrl/'
+              : '$base/video/$seriesId/');
     String html;
     try {
       html = await _getHtml(pageUrl, timeout: _singleRequestTimeout);
@@ -659,15 +673,17 @@ class HuangGuoApi implements ShortDramaApi {
           ? pageUrl
           : '$base/video/$seriesId/${i > 1 ? 'ep-$i/' : ''}';
       final directUrl = i == ep ? videoSrc : epByNum[i];
-      episodeItems.add(VideoItem(
-        url: episodeUrl,
-        title: '$seriesTitle 第$i集',
-        duration: '-',
-        thumb: cover.isNotEmpty ? _abs(cover) : null,
-        episode: i,
-        episodeTotal: total,
-        directUrl: directUrl?.replaceAll('&amp;', '&'),
-      ));
+      episodeItems.add(
+        VideoItem(
+          url: episodeUrl,
+          title: '$seriesTitle 第$i集',
+          duration: '-',
+          thumb: cover.isNotEmpty ? _abs(cover) : null,
+          episode: i,
+          episodeTotal: total,
+          directUrl: directUrl?.replaceAll('&amp;', '&'),
+        ),
+      );
     }
     if (episodeItems.isNotEmpty) {
       _episodesCache[seriesKey] = List<VideoItem>.unmodifiable(episodeItems);
@@ -890,11 +906,13 @@ class HuangGuoApi implements ShortDramaApi {
         var bestBw = -1;
         for (var i = 0; i < lines.length; i++) {
           if (!lines[i].trim().startsWith('#EXT-X-STREAM-INF')) continue;
-          final bw = int.tryParse(
-                  RegExp(r'BANDWIDTH=(\d+)')
-                      .firstMatch(lines[i].trim())
-                      ?.group(1) ??
-                      '') ??
+          final bw =
+              int.tryParse(
+                RegExp(
+                      r'BANDWIDTH=(\d+)',
+                    ).firstMatch(lines[i].trim())?.group(1) ??
+                    '',
+              ) ??
               0;
           if (i + 1 >= lines.length) continue;
           var candidate = lines[i + 1].trim();
@@ -918,8 +936,9 @@ class HuangGuoApi implements ShortDramaApi {
           ),
         );
         var total = 0.0;
-        for (final m in RegExp(r'#EXTINF:([\d.]+)')
-            .allMatches(resolved.data ?? '')) {
+        for (final m in RegExp(
+          r'#EXTINF:([\d.]+)',
+        ).allMatches(resolved.data ?? '')) {
           total += double.tryParse(m.group(1)!) ?? 0;
         }
         return total >= 1 ? total.round() : 0;

@@ -45,8 +45,9 @@ class _HuangGuoWebPageState extends State<HuangGuoWebPage> {
     ('recommend', '首页'),
     ('duanju', 'AI成人短剧'),
     ('manju', 'AI成人漫剧'),
-    ('huanlian', 'AI换脸'),
-    ('mogai', 'AI魔改'),
+    ('original', '黄果原创'),
+    ('newest', '最近上新'),
+    ('featured', '热门推荐'),
     ('topics', '专题'),
     ('rank', '排行榜'),
   ];
@@ -189,15 +190,19 @@ class _HuangGuoWebPageState extends State<HuangGuoWebPage> {
       final thumbs = list
           .where((item) => item.thumb != null && item.thumb!.isNotEmpty)
           .length;
-      HgCoverLog.add('load: channel=$channel query=$query topic=$topic '
-          'items=${list.length} thumbs=$thumbs/${list.length} '
-          'first=${list.isEmpty ? '-' : list.first.thumb}');
+      HgCoverLog.add(
+        'load: channel=$channel query=$query topic=$topic '
+        'items=${list.length} thumbs=$thumbs/${list.length} '
+        'first=${list.isEmpty ? '-' : list.first.thumb}',
+      );
       setState(() {
         _items = list;
         _page = 1;
         _hasMore = list.isNotEmpty;
         _loading = false;
-        if (list.isEmpty) _error = '\u6682\u65e0\u53ef\u64ad\u653e\u7684\u5185\u5bb9';
+        if (list.isEmpty) {
+          _error = '\u6682\u65e0\u53ef\u64ad\u653e\u7684\u5185\u5bb9';
+        }
       });
       // 此刻列表还没重建（加载期是 spinner，hasClients 必为 false），
       // 同步 jumpTo 是死分支；而 keepScrollOffset 会把上一个频道/搜索的
@@ -283,7 +288,9 @@ class _HuangGuoWebPageState extends State<HuangGuoWebPage> {
         return;
       }
       final items = List<VideoItem>.from(_items);
-      final title = _query.isEmpty ? _channelName : '\u641c\u7d22\u300a$_query\u300b';
+      final title = _query.isEmpty
+          ? _channelName
+          : '\u641c\u7d22\u300a$_query\u300b';
       await Navigator.of(context).push(
         MaterialPageRoute(
           builder: (_) => SearchFeedScreen(
@@ -334,8 +341,11 @@ class _HuangGuoWebPageState extends State<HuangGuoWebPage> {
               onTap: () => Navigator.of(context).pop(),
               child: Padding(
                 padding: const EdgeInsets.all(6),
-                child: Icon(Icons.arrow_back_ios_new,
-                    color: _primary, size: 18),
+                child: Icon(
+                  Icons.arrow_back_ios_new,
+                  color: _primary,
+                  size: 18,
+                ),
               ),
             ),
             const SizedBox(width: 2),
@@ -371,15 +381,22 @@ class _HuangGuoWebPageState extends State<HuangGuoWebPage> {
               textInputAction: TextInputAction.search,
               decoration: InputDecoration(
                 isDense: true,
-                hintText: '\u641c\u7d22\u4f60\u611f\u5174\u8da3\u7684\u5185\u5bb9',
+                hintText:
+                    '\u641c\u7d22\u4f60\u611f\u5174\u8da3\u7684\u5185\u5bb9',
                 hintStyle: const TextStyle(color: Colors.white30, fontSize: 13),
-                prefixIcon: const Icon(Icons.search,
-                    color: Colors.white30, size: 18),
+                prefixIcon: const Icon(
+                  Icons.search,
+                  color: Colors.white30,
+                  size: 18,
+                ),
                 suffixIcon: _query.isEmpty
                     ? null
                     : IconButton(
-                        icon: const Icon(Icons.close,
-                            color: Colors.white38, size: 16),
+                        icon: const Icon(
+                          Icons.close,
+                          color: Colors.white38,
+                          size: 16,
+                        ),
                         onPressed: () {
                           _rememberCache();
                           setState(() {
@@ -458,7 +475,11 @@ class _HuangGuoWebPageState extends State<HuangGuoWebPage> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Icon(Icons.cloud_off_outlined, color: Colors.white30, size: 40),
+            const Icon(
+              Icons.cloud_off_outlined,
+              color: Colors.white30,
+              size: 40,
+            ),
             const SizedBox(height: 10),
             Text(
               _error!,
@@ -563,18 +584,18 @@ class _HuangGuoWebPageState extends State<HuangGuoWebPage> {
     if (thumb == null || thumb.isEmpty) {
       return _coverPlaceholder();
     }
-    return _HgCover(
-      key: ValueKey(thumb),
-      url: thumb,
-    );
+    return _HgCover(key: ValueKey(thumb), url: thumb);
   }
 
   Widget _coverPlaceholder() {
     return Container(
       color: const Color(0xFF141414),
       child: const Center(
-        child: Icon(Icons.movie_creation_outlined,
-            color: Colors.white24, size: 28),
+        child: Icon(
+          Icons.movie_creation_outlined,
+          color: Colors.white24,
+          size: 28,
+        ),
       ),
     );
   }
@@ -611,7 +632,9 @@ class _HuangGuoWebPageState extends State<HuangGuoWebPage> {
       padding: const EdgeInsets.symmetric(vertical: 20),
       child: Center(
         child: Text(
-          _hasMore ? '\u7ee7\u7eed\u6ed1\u52a8\u52a0\u8f7d' : '\u5df2\u6ca1\u6709\u66f4\u591a\u5185\u5bb9',
+          _hasMore
+              ? '\u7ee7\u7eed\u6ed1\u52a8\u52a0\u8f7d'
+              : '\u5df2\u6ca1\u6709\u66f4\u591a\u5185\u5bb9',
           style: const TextStyle(color: Colors.white30, fontSize: 12),
         ),
       ),
@@ -681,13 +704,14 @@ class _HgCoverState extends State<_HgCover> {
       if (bytes != null && bytes.isNotEmpty) {
         final magic = bytes.length >= 2
             ? '${bytes[0].toRadixString(16).padLeft(2, '0')}'
-              '${bytes[1].toRadixString(16).padLeft(2, '0')}'
+                  '${bytes[1].toRadixString(16).padLeft(2, '0')}'
             : 'short';
         final isJpeg =
             bytes.length >= 2 && bytes[0] == 0xFF && bytes[1] == 0xD8;
         HgCoverLog.add(
           'cover native OK ${bytes.length}B magic=$magic ${isJpeg ? 'JPEG' : ''}: '
-          '${widget.url}');
+          '${widget.url}',
+        );
         _mem.remove(_cacheKey);
         _mem[_cacheKey] = bytes;
         if (_mem.length > _memLimit) {

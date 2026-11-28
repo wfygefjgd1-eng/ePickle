@@ -1,54 +1,122 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
-
-import 'package:epickle/screens/site_feed_page.dart';
-import 'package:epickle/services/app_settings.dart';
-import 'package:epickle/services/mirror_ranker.dart';
-import 'package:epickle/services/player_chrome.dart';
-import 'package:epickle/services/source_catalog.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:epickle/screens/site_feed_page.dart';
+import 'package:epickle/models/video_item.dart';
+import 'package:epickle/services/feed_list_cache.dart';
+import 'package:epickle/services/generic_site_api.dart';
+import 'package:epickle/services/phub_api.dart';
+import 'package:epickle/services/xvideos_api.dart';
+import 'package:epickle/services/mitao_api.dart';
+import 'package:epickle/services/huangguo_api.dart';
+import 'package:epickle/services/mirror_ranker.dart';
+import 'package:epickle/services/source_catalog.dart';
 
 void main() {
-  testWidgets('long-press first tab opens the mirror picker sheet',
-      (WidgetTester tester) async {
-    SharedPreferences.setMockInitialValues({});
-    MirrorRanker.instance.reset();
-    await MirrorRanker.instance.load();
-
-    final site = SourceCatalog.xvideos;
-    // flutter_test blocks real HTTP (returns 400), so the feed inside shows
-    // its error state — irrelevant for the bottom-bar gesture under test.
-    await tester.pumpWidget(
-      MultiProvider(
-        providers: [
-          ChangeNotifierProvider.value(value: PlayerChrome()),
-          ChangeNotifierProvider.value(value: AppSettings()),
-        ],
-        child: MaterialApp(
-          home: SiteFeedPage(site: site),
+  testWidgets(
+    'directory consumes first-page prewarm and continues with page two',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      FeedListCache.clearAll();
+      final site = SourceCatalog.xnxx;
+      final tag = site.directoryTags.first;
+      final items = List.generate(
+        40,
+        (i) => VideoItem(
+          url: 'https://fixture.test/video/$i',
+          title: 'Cached item $i',
         ),
-      ),
-    );
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 600));
+      );
+      final key = 'directory_${site.id}_${tag.id}';
+      FeedListCache.put(
+        key,
+        FeedListSnapshot(
+          items: items,
+          seen: items.map((item) => item.viewkey).toSet(),
+          index: 0,
+          sourcePage: 1,
+        ),
+      );
+      final api = _DirectoryApi();
+      await tester.pumpWidget(
+        MultiProvider(
+          providers: [
+            Provider<GenericSiteApi>.value(value: api),
+            Provider(create: (_) => PhubApi()),
+            Provider(create: (_) => XvideosApi()),
+            Provider(create: (_) => MitaoApi()),
+            Provider(create: (_) => HuangGuoApi()),
+          ],
+          child: MaterialApp(home: SiteFeedPage(site: site)),
+        ),
+      );
+      await tester.pump();
+      expect(find.text('Cached item 0'), findsOneWidget);
+      expect(api.pages, isEmpty);
+      expect(FeedListCache.take(key), isNull);
+      final scrollable = tester.state<ScrollableState>(
+        find.descendant(
+          of: find.byType(ListView).last,
+          matching: find.byType(Scrollable),
+        ),
+      );
+      scrollable.position.jumpTo(scrollable.position.maxScrollExtent);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(api.pages, [2]);
+      await tester.pumpWidget(const SizedBox.shrink());
+      FeedListCache.clearAll();
+    },
+  );
+  testWidgets(
+    'source entry opens category directory without bottom navigation; mirror picker remains available',
+    (WidgetTester tester) async {
+      SharedPreferences.setMockInitialValues({});
+      MirrorRanker.instance.reset();
+      await MirrorRanker.instance.load();
+      final site = SourceCatalog.xvideos;
+      await tester.pumpWidget(
+        MultiProvider(
+          providers: [
+            Provider(create: (_) => GenericSiteApi()),
+            Provider(create: (_) => PhubApi()),
+            Provider(create: (_) => XvideosApi()),
+            Provider(create: (_) => MitaoApi()),
+            Provider(create: (_) => HuangGuoApi()),
+          ],
+          child: MaterialApp(home: SiteFeedPage(site: site)),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(find.byType(NavigationBar), findsNothing);
+      expect(find.byType(NavigationDestination), findsNothing);
+      expect(find.text(site.directoryTags.first.label), findsWidgets);
+      await tester.tap(find.byTooltip('切换域名'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.text('自动优选（最快镜像）'), findsOneWidget);
+      for (final base in site.mirrors) {
+        expect(find.text(Uri.parse(base).host), findsWidgets);
+      }
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(seconds: 1));
+    },
+  );
+}
 
-    // NavigationBar wraps every destination in a Tooltip whose long-press
-    // recognizer used to win the gesture arena; with tooltip: '' the long
-    // press must reach our GestureDetector.
-    await tester.longPress(find.byType(NavigationDestination).first);
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 400));
-
-    expect(find.text('自动优选（最快镜像）'), findsOneWidget,
-        reason: 'long-pressing the first tab must open the mirror picker');
-    expect(find.text('切换为本站访问域名'), findsOneWidget);
-
-    // Every mirror of this site is offered in the sheet.
-    for (final base in site.mirrors) {
-      final host = Uri.tryParse(base)?.host ?? base;
-      expect(find.text(host), findsWidgets,
-          reason: 'mirror $host must be listed in the picker');
-    }
-  });
+class _DirectoryApi extends GenericSiteApi {
+  final pages = <int>[];
+  @override
+  Future<List<VideoItem>> fetchFeed(
+    SiteDef site, {
+    String tagId = 'hot',
+    int page = 1,
+    int limit = 40,
+    Set<String>? exclude,
+  }) async {
+    pages.add(page);
+    return [];
+  }
 }

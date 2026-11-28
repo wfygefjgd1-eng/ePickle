@@ -1,0 +1,140 @@
+import 'dart:convert';
+import 'dart:io';
+import 'package:dio/dio.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:html/parser.dart' as html;
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:epickle/services/site_tag_feed.dart';
+import 'package:epickle/services/source_catalog.dart';
+import 'package:epickle/utils/http_client.dart';
+import 'package:epickle/utils/http_headers.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  SharedPreferences.setMockInitialValues({});
+  final enabled = Platform.environment['DIRECTORY_AUDIT'] == '1';
+  if (enabled) HttpOverrides.global = null;
+  test(
+    'audit every category through the same loader as the directory',
+    () async {
+      final output = Directory('../_scratchaudit')..createSync(recursive: true);
+      final prefix =
+          Platform.environment['DIRECTORY_REPORT_PREFIX'] ?? 'directory';
+      final report = File('${output.path}/$prefix-audit.jsonl');
+      report.writeAsStringSync('');
+      final inventory = File('${output.path}/$prefix-upstream.jsonl');
+      inventory.writeAsStringSync('');
+      final selected = (Platform.environment['DIRECTORY_SITE_IDS'] ?? '')
+          .split(',')
+          .where((id) => id.isNotEmpty)
+          .toSet();
+      final sites = SourceCatalog.all.where(
+        (site) => selected.isEmpty || selected.contains(site.id),
+      );
+      final jobs = <Future<void> Function()>[];
+      for (final site in sites) {
+        final api = SiteTagFeed();
+        for (final tag in site.directoryTags) {
+          jobs.add(() async {
+            final result = <String, Object?>{
+              'site': site.id,
+              'tag': tag.id,
+              'label': tag.label,
+              'checkedAt': DateTime.now().toUtc().toIso8601String(),
+            };
+            try {
+              final items = await api.fetch(
+                site,
+                tag,
+                page: 1,
+                exclude: const {},
+              );
+              result['status'] = items.isEmpty ? 'empty' : 'ok';
+              result['count'] = items.length;
+              if (items.isNotEmpty) result['sample'] = items.first.url;
+            } catch (error) {
+              result['status'] = 'error';
+              result['error'] = error.toString();
+            }
+            report.writeAsStringSync(
+              '${jsonEncode(result)}\n',
+              mode: FileMode.append,
+            );
+            // ignore: avoid_print
+            print('${site.id} ${tag.id}: ${result['status']}');
+          });
+        }
+        jobs.add(() async {
+          final paths = switch (site.id) {
+            'pornhub' => ['/categories'],
+            'xvideos' => ['/tags'],
+            'xnxx' => ['/tags'],
+            'xhamster' => ['/categories'],
+            'redtube' => ['/categories'],
+            'eporner' => ['/categories/'],
+            'tnaflix' => ['/categories'],
+            'qinav' => ['/tags.html', '/site.html'],
+            'ro85' => ['/tags/'],
+            'stripchat' => ['/tags'],
+            _ => ['/'],
+          };
+          final dio = AppHttpClient.create(
+            headers: AppHttpHeaders.forSite(site.primaryHost),
+          );
+          for (final path in paths) {
+            final url = '${site.primaryHost}$path';
+            final result = <String, Object?>{'site': site.id, 'url': url};
+            try {
+              final response = await dio.get<String>(
+                url,
+                options: Options(responseType: ResponseType.plain),
+              );
+              result['status'] = response.statusCode;
+              final document = html.parse(response.data ?? '');
+              result['title'] = document.querySelector('title')?.text;
+              result['links'] = document
+                  .querySelectorAll('a[href]')
+                  .map(
+                    (a) => {
+                      'text': a.text.trim(),
+                      'href': a.attributes['href'],
+                    },
+                  )
+                  .where(
+                    (a) =>
+                        (a['text'] ?? '').isNotEmpty &&
+                        (a['text'] ?? '').length < 70,
+                  )
+                  .toList();
+            } catch (error) {
+              result['error'] = error.toString();
+            }
+            inventory.writeAsStringSync(
+              '${jsonEncode(result)}\n',
+              mode: FileMode.append,
+            );
+          }
+          dio.close(force: true);
+        });
+      }
+      // Four requests at a time avoids flooding upstream servers or the proxy.
+      for (var offset = 0; offset < jobs.length; offset += 4) {
+        await Future.wait(jobs.skip(offset).take(4).map((job) => job()));
+      }
+      final rows = report
+          .readAsLinesSync()
+          .map((line) => jsonDecode(line) as Map)
+          .toList();
+      final failures = rows.where((row) => row['status'] != 'ok').toList();
+      // ignore: avoid_print
+      print(
+        'CATEGORY AUDIT: ${rows.length} checked, ${failures.length} unsuccessful; ${report.path}',
+      );
+      expect(failures, isEmpty, reason: jsonEncode(failures));
+    },
+    skip: enabled
+        ? false
+        : 'set DIRECTORY_AUDIT=1 to probe category directories',
+    timeout: const Timeout(Duration(minutes: 40)),
+  );
+}

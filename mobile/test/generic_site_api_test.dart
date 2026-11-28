@@ -21,6 +21,54 @@ void main() {
     mirrors: ['https://fixture.test'],
   );
 
+  test(
+    'failed categories never fall back to unrelated home or popular feeds',
+    () async {
+      for (final parser in [
+        'xnxx',
+        'xhamster',
+        'redtube',
+        'eporner',
+        'tnaflix',
+      ]) {
+        final adapter = _FixtureAdapter({});
+        final dio = Dio()..httpClientAdapter = adapter;
+        final source = SiteDef(
+          id: 'strict_$parser',
+          parserId: parser,
+          name: parser,
+          kind: SiteKind.video,
+          tags: const [],
+          color: 0,
+          letter: 'S',
+          mirrors: const ['https://fixture.test'],
+        );
+        await expectLater(
+          GenericSiteApi(
+            dio: dio,
+          ).fetchFeed(source, tagId: 'missing-category', limit: 1),
+          throwsA(anything),
+        );
+        expect(adapter.requests, isNotEmpty);
+        expect(
+          adapter.requests.map((r) => r.uri.path),
+          isNot(contains('/')),
+          reason: parser,
+        );
+        expect(
+          adapter.requests.map((r) => r.uri.path),
+          everyElement(isNot(startsWith('/popular'))),
+          reason: parser,
+        );
+        expect(
+          adapter.requests.map((r) => r.uri.path),
+          isNot(contains('/search/hot/1')),
+          reason: parser,
+        );
+      }
+    },
+  );
+
   test('resolves relative streams and reversed meta attributes', () async {
     const pageUrl = 'https://fixture.test/videos/42/index.html';
     final dio = Dio();
@@ -45,35 +93,39 @@ void main() {
     );
   });
 
-  test('follows iframe paths relative to each document and carries cookies',
-      () async {
-    const pageUrl = 'https://fixture.test/watch/42/index.html';
-    const embedUrl = 'https://fixture.test/players/42/index.html';
-    final adapter = _FixtureAdapter({
-      pageUrl: _FixtureResponse(
-        _html('<iframe src="../../../players/42/index.html"></iframe>'),
-        headers: const {
-          'set-cookie': ['session=abc123; Path=/; HttpOnly'],
-        },
-      ),
-      embedUrl: _FixtureResponse(
-        _html('<video><source src="../media/full.mp4"></video>'),
-      ),
-    });
-    final dio = Dio()..httpClientAdapter = adapter;
+  test(
+    'follows iframe paths relative to each document and carries cookies',
+    () async {
+      const pageUrl = 'https://fixture.test/watch/42/index.html';
+      const embedUrl = 'https://fixture.test/players/42/index.html';
+      final adapter = _FixtureAdapter({
+        pageUrl: _FixtureResponse(
+          _html('<iframe src="../../../players/42/index.html"></iframe>'),
+          headers: const {
+            'set-cookie': ['session=abc123; Path=/; HttpOnly'],
+          },
+        ),
+        embedUrl: _FixtureResponse(
+          _html('<video><source src="../media/full.mp4"></video>'),
+        ),
+      });
+      final dio = Dio()..httpClientAdapter = adapter;
 
-    final detail = await GenericSiteApi(dio: dio).getVideoDetail(site, pageUrl);
+      final detail = await GenericSiteApi(
+        dio: dio,
+      ).getVideoDetail(site, pageUrl);
 
-    expect(
-      detail.streams.map((stream) => stream.url),
-      contains('https://fixture.test/players/media/full.mp4'),
-    );
-    final embedRequest = adapter.requests.singleWhere(
-      (request) => request.uri.toString() == embedUrl,
-    );
-    expect(embedRequest.headers['Cookie'], contains('session=abc123'));
-    expect(embedRequest.headers['Referer'], pageUrl);
-  });
+      expect(
+        detail.streams.map((stream) => stream.url),
+        contains('https://fixture.test/players/media/full.mp4'),
+      );
+      final embedRequest = adapter.requests.singleWhere(
+        (request) => request.uri.toString() == embedUrl,
+      );
+      expect(embedRequest.headers['Cookie'], contains('session=abc123'));
+      expect(embedRequest.headers['Referer'], pageUrl);
+    },
+  );
 
   test('decodes MacCMS base64 player URLs', () async {
     const pageUrl = 'https://fixture.test/vod/play/99/index.html';
@@ -122,31 +174,35 @@ void main() {
     );
   });
 
-  test('reads reversed og:video attributes and lazy source attributes',
-      () async {
-    const pageUrl = 'https://fixture.test/watch/meta/index.html';
-    final dio = Dio();
-    dio.httpClientAdapter = _FixtureAdapter({
-      pageUrl: _FixtureResponse(
-        _html('''
+  test(
+    'reads reversed og:video attributes and lazy source attributes',
+    () async {
+      const pageUrl = 'https://fixture.test/watch/meta/index.html';
+      final dio = Dio();
+      dio.httpClientAdapter = _FixtureAdapter({
+        pageUrl: _FixtureResponse(
+          _html('''
           <meta content="../../media/master.m3u8?x=1&amp;y=2"
                 property="og:video">
           <video><source data-src="../../media/fallback.mp4"></video>
         '''),
-      ),
-    });
+        ),
+      });
 
-    final detail = await GenericSiteApi(dio: dio).getVideoDetail(site, pageUrl);
+      final detail = await GenericSiteApi(
+        dio: dio,
+      ).getVideoDetail(site, pageUrl);
 
-    expect(
-      detail.streams.map((stream) => stream.url),
-      contains('https://fixture.test/media/master.m3u8?x=1&y=2'),
-    );
-    expect(
-      detail.streams.map((stream) => stream.url),
-      contains('https://fixture.test/media/fallback.mp4'),
-    );
-  });
+      expect(
+        detail.streams.map((stream) => stream.url),
+        contains('https://fixture.test/media/master.m3u8?x=1&y=2'),
+      );
+      expect(
+        detail.streams.map((stream) => stream.url),
+        contains('https://fixture.test/media/fallback.mp4'),
+      );
+    },
+  );
 
   test('normalizes KVS function URLs and rejects MP4 thumbnail URLs', () async {
     const pageUrl = 'https://fixture.test/embed/32176';
@@ -176,25 +232,25 @@ void main() {
       ),
     });
 
-    final detail = await GenericSiteApi(dio: dio).getVideoDetail(
-      kvsSite,
-      pageUrl,
-    );
+    final detail = await GenericSiteApi(
+      dio: dio,
+    ).getVideoDetail(kvsSite, pageUrl);
     final urls = detail.streams.map((stream) => stream.url);
 
     expect(urls, contains(mediaUrl));
     expect(urls, everyElement(isNot(endsWith('.mp4.jpg'))));
   });
 
-  test('prefers playable KVS JSON-LD contentUrl over a stale player URL',
-      () async {
-    const pageUrl = 'https://fixture.test/video/42/example/';
-    const contentUrl = 'https://fixture.test/get_file/good/42/42_720p.mp4/';
-    const staleUrl = 'https://fixture.test/get_file/stale/42/42.mp4/';
-    final dio = Dio();
-    dio.httpClientAdapter = _FixtureAdapter({
-      pageUrl: _FixtureResponse(
-        _html('''
+  test(
+    'prefers playable KVS JSON-LD contentUrl over a stale player URL',
+    () async {
+      const pageUrl = 'https://fixture.test/video/42/example/';
+      const contentUrl = 'https://fixture.test/get_file/good/42/42_720p.mp4/';
+      const staleUrl = 'https://fixture.test/get_file/stale/42/42.mp4/';
+      final dio = Dio();
+      dio.httpClientAdapter = _FixtureAdapter({
+        pageUrl: _FixtureResponse(
+          _html('''
           <script type="application/ld+json">
             {"contentUrl":"$contentUrl"}
           </script>
@@ -202,11 +258,35 @@ void main() {
             const player = {video_url: '$staleUrl'};
           </script>
         '''),
-      ),
-    });
+        ),
+      });
 
-    final detail = await GenericSiteApi(dio: dio).getVideoDetail(
-      const SiteDef(
+      final detail = await GenericSiteApi(dio: dio).getVideoDetail(
+        const SiteDef(
+          id: 'javmix',
+          name: 'JAVMix fixture',
+          kind: SiteKind.video,
+          tags: [],
+          color: 0,
+          letter: 'J',
+          mirrors: ['https://fixture.test'],
+        ),
+        pageUrl,
+      );
+
+      expect(detail.streams.first.url, contentUrl);
+      expect(detail.streams.first.height, 720);
+    },
+  );
+
+  test(
+    'prefers KVS embed media and carries its referrer and session cookie',
+    () async {
+      const pageUrl = 'https://fixture.test/video/32176/example/';
+      const embedUrl = 'https://fixture.test/embed/32176';
+      const mediaUrl =
+          'https://fixture.test/get_file/3/hash/32176.mp4/?embed=true';
+      const javSite = SiteDef(
         id: 'javmix',
         name: 'JAVMix fixture',
         kind: SiteKind.video,
@@ -214,57 +294,35 @@ void main() {
         color: 0,
         letter: 'J',
         mirrors: ['https://fixture.test'],
-      ),
-      pageUrl,
-    );
-
-    expect(detail.streams.first.url, contentUrl);
-    expect(detail.streams.first.height, 720);
-  });
-
-  test('prefers KVS embed media and carries its referrer and session cookie',
-      () async {
-    const pageUrl = 'https://fixture.test/video/32176/example/';
-    const embedUrl = 'https://fixture.test/embed/32176';
-    const mediaUrl =
-        'https://fixture.test/get_file/3/hash/32176.mp4/?embed=true';
-    const javSite = SiteDef(
-      id: 'javmix',
-      name: 'JAVMix fixture',
-      kind: SiteKind.video,
-      tags: [],
-      color: 0,
-      letter: 'J',
-      mirrors: ['https://fixture.test'],
-    );
-    final dio = Dio();
-    dio.httpClientAdapter = _FixtureAdapter({
-      pageUrl: _FixtureResponse(
-        _html('''
+      );
+      final dio = Dio();
+      dio.httpClientAdapter = _FixtureAdapter({
+        pageUrl: _FixtureResponse(
+          _html('''
           <script>video_url: "https://fixture.test/get_file/3/hash/32176.mp4/"</script>
           <iframe src="$embedUrl"></iframe>
         '''),
-        headers: const {
-          'set-cookie': ['PHPSESSID=session123; Path=/'],
-        },
-      ),
-      embedUrl: _FixtureResponse(
-        _html('''
+          headers: const {
+            'set-cookie': ['PHPSESSID=session123; Path=/'],
+          },
+        ),
+        embedUrl: _FixtureResponse(
+          _html('''
           <script>video_url: "function/0/$mediaUrl"</script>
         '''),
-      ),
-    });
+        ),
+      });
 
-    final detail = await GenericSiteApi(dio: dio).getVideoDetail(
-      javSite,
-      pageUrl,
-    );
-    final stream = detail.streams.first;
+      final detail = await GenericSiteApi(
+        dio: dio,
+      ).getVideoDetail(javSite, pageUrl);
+      final stream = detail.streams.first;
 
-    expect(stream.url, mediaUrl);
-    expect(stream.referer, embedUrl);
-    expect(stream.headers['Cookie'], contains('PHPSESSID=session123'));
-  });
+      expect(stream.url, mediaUrl);
+      expect(stream.referer, embedUrl);
+      expect(stream.headers['Cookie'], contains('PHPSESSID=session123'));
+    },
+  );
 
   test('decrypts DES player data into the full HLS URL', () async {
     const pageUrl = 'https://fixture.test/vod/play/42.html';
@@ -297,16 +355,14 @@ void main() {
       ),
     });
 
-    final detail = await GenericSiteApi(dio: dio).getVideoDetail(
-      desSite,
-      pageUrl,
-    );
+    final detail = await GenericSiteApi(
+      dio: dio,
+    ).getVideoDetail(desSite, pageUrl);
 
     expect(detail.streams.map((stream) => stream.url), contains(mediaUrl));
   });
 
-  test('decrypts DES payloads containing JSON-escaped base64 slashes',
-      () async {
+  test('decrypts DES payloads containing JSON-escaped base64 slashes', () async {
     const pageUrl = 'https://fixture.test/video/current.html';
     const encrypted =
         r'2JRsK7P1DMg82YkW7R2L3VoMnVluQ\/MlmuoQ9vWrAqaR6WPNHxIA5de9GRjKvoERxZMhZ9hXSW8VOqWtUV\/55qkagjY8Klnt';
@@ -335,10 +391,9 @@ void main() {
       ),
     });
 
-    final detail = await GenericSiteApi(dio: dio).getVideoDetail(
-      desSite,
-      pageUrl,
-    );
+    final detail = await GenericSiteApi(
+      dio: dio,
+    ).getVideoDetail(desSite, pageUrl);
 
     expect(detail.streams, isNotEmpty);
     expect(detail.streams.first.url, contains('.m3u8'));
@@ -368,64 +423,66 @@ void main() {
     expect(urls, everyElement(isNot(contains('static.eporner.com/na.mp4'))));
   });
 
-  test('RedTube resolves mediaDefinition token indexes to CDN streams',
-      () async {
-    const pageUrl = 'https://www.redtube.com/267756101';
-    const hlsIndex = 'https://www.redtube.com/media/hls?s=token-hls';
-    const mp4Index = 'https://www.redtube.com/media/mp4?s=token-mp4';
-    const cdn720 = 'https://em-ph.rdtcdn.com/videos/x/720P.mp4?hash=a';
-    const cdn1080 = 'https://em-ph.rdtcdn.com/videos/x/1080P.mp4?hash=b';
-    const cdnHls720 =
-        'https://im-h-ph.rdtcdn.com/hls/x/720P/master.m3u8?token=h';
-    final adapter = _FixtureAdapter({
-      pageUrl: _FixtureResponse(
-        _html(r'''
+  test(
+    'RedTube resolves mediaDefinition token indexes to CDN streams',
+    () async {
+      const pageUrl = 'https://www.redtube.com/267756101';
+      const hlsIndex = 'https://www.redtube.com/media/hls?s=token-hls';
+      const mp4Index = 'https://www.redtube.com/media/mp4?s=token-mp4';
+      const cdn720 = 'https://em-ph.rdtcdn.com/videos/x/720P.mp4?hash=a';
+      const cdn1080 = 'https://em-ph.rdtcdn.com/videos/x/1080P.mp4?hash=b';
+      const cdnHls720 =
+          'https://im-h-ph.rdtcdn.com/hls/x/720P/master.m3u8?token=h';
+      final adapter = _FixtureAdapter({
+        pageUrl: _FixtureResponse(
+          _html(r'''
           <script>
             mediaDefinition: [{"format":"hls","videoUrl":"\/media\/hls?s=token-hls","remote":true},{"format":"mp4","videoUrl":"\/media\/mp4?s=token-mp4","remote":true}],
           </script>
         '''),
-      ),
-      mp4Index: _FixtureResponse(
-        jsonEncode([
-          {'quality': '1080', 'videoUrl': cdn1080},
-          {'quality': '720', 'videoUrl': cdn720},
-        ]),
-      ),
-      hlsIndex: _FixtureResponse(
-        jsonEncode([
-          {
-            'quality': '720',
-            'width': 720,
-            'height': 404,
-            'videoUrl': cdnHls720,
-          },
-        ]),
-      ),
-    });
-    final dio = Dio()..httpClientAdapter = adapter;
+        ),
+        mp4Index: _FixtureResponse(
+          jsonEncode([
+            {'quality': '1080', 'videoUrl': cdn1080},
+            {'quality': '720', 'videoUrl': cdn720},
+          ]),
+        ),
+        hlsIndex: _FixtureResponse(
+          jsonEncode([
+            {
+              'quality': '720',
+              'width': 720,
+              'height': 404,
+              'videoUrl': cdnHls720,
+            },
+          ]),
+        ),
+      });
+      final dio = Dio()..httpClientAdapter = adapter;
 
-    final detail = await GenericSiteApi(
-      dio: dio,
-    ).getVideoDetail(SourceCatalog.redtube, pageUrl);
-    final urls = detail.streams.map((stream) => stream.url).toList();
+      final detail = await GenericSiteApi(
+        dio: dio,
+      ).getVideoDetail(SourceCatalog.redtube, pageUrl);
+      final urls = detail.streams.map((stream) => stream.url).toList();
 
-    expect(urls, containsAll([cdn1080, cdn720, cdnHls720]));
-    expect(
-      urls,
-      everyElement(isNot(contains('/media/'))),
-      reason: 'the token index must never be handed to the player',
-    );
-    expect(detail.streams.first.height, 1080);
-    expect(
-      adapter.requests.where((r) => r.uri.toString() == hlsIndex),
-      hasLength(1),
-      reason: 'both indexes are fetched in parallel to offer an HLS fallback',
-    );
-    final mediaRequest = adapter.requests.singleWhere(
-      (r) => r.uri.toString() == mp4Index,
-    );
-    expect(mediaRequest.headers['Referer'], pageUrl);
-  });
+      expect(urls, containsAll([cdn1080, cdn720, cdnHls720]));
+      expect(
+        urls,
+        everyElement(isNot(contains('/media/'))),
+        reason: 'the token index must never be handed to the player',
+      );
+      expect(detail.streams.first.height, 1080);
+      expect(
+        adapter.requests.where((r) => r.uri.toString() == hlsIndex),
+        hasLength(1),
+        reason: 'both indexes are fetched in parallel to offer an HLS fallback',
+      );
+      final mediaRequest = adapter.requests.singleWhere(
+        (r) => r.uri.toString() == mp4Index,
+      );
+      expect(mediaRequest.headers['Referer'], pageUrl);
+    },
+  );
 
   test('Eporner prefers /dload MP4 links and skips AV1', () async {
     const pageUrl = 'https://www.eporner.com/video-ZfZ5g0AdJiX/example/';
@@ -464,22 +521,23 @@ void main() {
     expect(detail.streams.first.height, 720);
   });
 
-  test('Eporner category tags use /cat/{slug}/ pages, not the public API',
-      () async {
-    const base = 'https://eporner.test';
-    const site = SiteDef(
-      id: 'eporner',
-      name: 'Eporner',
-      kind: SiteKind.video,
-      tags: [],
-      color: 0,
-      letter: 'E',
-      mirrors: [base],
-      parserId: 'eporner',
-    );
-    final adapter = _FixtureAdapter({
-      '$base/cat/milf/2/': _FixtureResponse(
-        _html('''
+  test(
+    'Eporner category tags use /cat/{slug}/ pages, not the public API',
+    () async {
+      const base = 'https://eporner.test';
+      const site = SiteDef(
+        id: 'eporner',
+        name: 'Eporner',
+        kind: SiteKind.video,
+        tags: [],
+        color: 0,
+        letter: 'E',
+        mirrors: [base],
+        parserId: 'eporner',
+      );
+      final adapter = _FixtureAdapter({
+        '$base/cat/milf/2/': _FixtureResponse(
+          _html('''
           <div class="mb" data-id="1">
             <div class="mbimg"><div class="mbcontent">
               <a href="/video-qQrwSe15G43/curly-bbw-milf-s-huge-tits-destroy-young-stud/"><img src="https://static-ca-cdn.eporner.com/thumbs/1.jpg" alt="Curly BBW Milf" /></a>
@@ -495,29 +553,30 @@ void main() {
             <p class="mbstats"><span class="mbtim" title="Duration">12:34</span></p></div>
           </div>
         '''),
-      ),
-    });
-    final dio = Dio()..httpClientAdapter = adapter;
+        ),
+      });
+      final dio = Dio()..httpClientAdapter = adapter;
 
-    final feed = await GenericSiteApi(
-      dio: dio,
-    ).fetchFeed(site, tagId: 'milf', page: 2, limit: 40);
+      final feed = await GenericSiteApi(
+        dio: dio,
+      ).fetchFeed(site, tagId: 'milf', page: 2, limit: 40);
 
-    expect(feed.length, 2);
-    expect(feed.first.url, contains('/video-qQrwSe15G43/'));
-    expect(feed.first.title, "Curly BBW Milf's Huge Tits");
-    expect(feed.first.duration, '8:00');
-    expect(feed.first.thumb, contains('/thumbs/1.jpg'));
-    expect(feed.last.duration, '12:34');
-    expect(
-      adapter.requests.where((r) => r.uri.path.contains('/api/v2/')),
-      isEmpty,
-    );
-    expect(
-      adapter.requests.map((r) => r.uri.toString()),
-      contains('$base/cat/milf/2/'),
-    );
-  });
+      expect(feed.length, 2);
+      expect(feed.first.url, contains('/video-qQrwSe15G43/'));
+      expect(feed.first.title, "Curly BBW Milf's Huge Tits");
+      expect(feed.first.duration, '8:00');
+      expect(feed.first.thumb, contains('/thumbs/1.jpg'));
+      expect(feed.last.duration, '12:34');
+      expect(
+        adapter.requests.where((r) => r.uri.path.contains('/api/v2/')),
+        isEmpty,
+      );
+      expect(
+        adapter.requests.map((r) => r.uri.toString()),
+        contains('$base/cat/milf/2/'),
+      );
+    },
+  );
 
   test('RedTube category tags use /redtube/{slug} pages', () async {
     const base = 'https://redtube.test';
@@ -593,9 +652,7 @@ void main() {
     });
 
     await expectLater(
-      GenericSiteApi(
-        dio: dio,
-      ).getVideoDetail(SourceCatalog.stripchat, pageUrl),
+      GenericSiteApi(dio: dio).getVideoDetail(SourceCatalog.stripchat, pageUrl),
       throwsA(predicate((error) => error.toString().contains('WebRTC'))),
     );
   });
@@ -614,8 +671,10 @@ void main() {
     );
     final dio = Dio();
     final adapter = _FixtureAdapter({
-      '$failedBase/videos?page=1&sort=hot':
-          const _FixtureResponse('forbidden', statusCode: 403),
+      '$failedBase/videos?page=1&sort=hot': const _FixtureResponse(
+        'forbidden',
+        statusCode: 403,
+      ),
       '$workingBase/videos?page=1&sort=hot': _FixtureResponse(
         _html('''
           <a href="/video/fixture-42" title="Working mirror video">
@@ -647,10 +706,10 @@ void main() {
     // parallel — here the recovered failedBase wins that race.
     adapter.fixtures['$workingBase/videos?page=1&sort=hot'] =
         const _FixtureResponse(
-      'stale preferred mirror',
-      statusCode: 403,
-      delay: Duration(milliseconds: 350),
-    );
+          'stale preferred mirror',
+          statusCode: 403,
+          delay: Duration(milliseconds: 350),
+        );
     adapter.fixtures['$failedBase/videos?page=1&sort=hot'] = _FixtureResponse(
       _html('''
         <a href="/video/recovered-43" title="Recovered mirror video">
@@ -729,24 +788,24 @@ void main() {
       // 性别组仍走服务器参数，一页即可。
       '$base/api/ts/roomlist/room-list/?limit=20&offset=0&genders=f':
           const _FixtureResponse(
-        '{"rooms":[{"username":"female_room","current_show":"public",'
-        '"is_online":true,"gender":"f"}]}',
-      ),
+            '{"rooms":[{"username":"female_room","current_show":"public",'
+            '"is_online":true,"gender":"f"}]}',
+          ),
       '$base/api/ts/roomlist/room-list/?limit=20&offset=0&genders=c':
           const _FixtureResponse(
-        '{"rooms":[{"username":"couples_room","current_show":"public",'
-        '"is_online":true,"gender":"c"}]}',
-      ),
+            '{"rooms":[{"username":"couples_room","current_show":"public",'
+            '"is_online":true,"gender":"c"}]}',
+          ),
       // 主题标签：API 忽略 tags/sort_order，必须扫多页后客户端过滤。
       '$base/api/ts/roomlist/room-list/?limit=90&offset=0&genders=f':
           const _FixtureResponse(
-        '{"rooms":[{"username":"ignored_female","current_show":"public",'
-        '"is_online":true,"gender":"f"},'
-        '{"username":"new_room","current_show":"public","is_online":true,'
-        '"gender":"f","is_new":true},'
-        '{"username":"asian_room","current_show":"public","is_online":true,'
-        '"gender":"f","tags":["asian"]}]}',
-      ),
+            '{"rooms":[{"username":"ignored_female","current_show":"public",'
+            '"is_online":true,"gender":"f"},'
+            '{"username":"new_room","current_show":"public","is_online":true,'
+            '"gender":"f","is_new":true},'
+            '{"username":"asian_room","current_show":"public","is_online":true,'
+            '"gender":"f","tags":["asian"]}]}',
+          ),
       for (final offset in const [90, 180, 270, 360])
         '$base/api/ts/roomlist/room-list/?limit=90&offset=$offset&genders=f':
             const _FixtureResponse('{"rooms":[]}'),
@@ -776,10 +835,13 @@ void main() {
     final themeRequests = adapter.requests.where(
       (r) => r.uri.queryParameters['limit'] == '90',
     );
-    expect(
-      themeRequests.map((r) => r.uri.queryParameters['offset']).toSet(),
-      {'0', '90', '180', '270', '360'},
-    );
+    expect(themeRequests.map((r) => r.uri.queryParameters['offset']).toSet(), {
+      '0',
+      '90',
+      '180',
+      '270',
+      '360',
+    });
     expect(
       adapter.requests.map((r) => r.uri.queryParameters).expand((q) => q.keys),
       isNot(contains('tags')),
@@ -790,8 +852,7 @@ void main() {
     );
   });
 
-  test('Stripchat feed keeps online room without promoting preview HLS',
-      () async {
+  test('Stripchat feed keeps online room without promoting preview HLS', () async {
     const base = 'https://strip.fixture.test';
     const playlist =
         'https://edge-hls.doppiocdn.com/hls/83306615/master/83306615_240p.m3u8';
@@ -808,12 +869,12 @@ void main() {
     dio.httpClientAdapter = _FixtureAdapter({
       '$base/api/front/models?limit=20&offset=0&primaryTag=girls&sortBy=stripRanking':
           const _FixtureResponse(
-        '{"models":[{"username":"model-name","streamName":"83306615",'
-        '"isOnline":true,"previewUrl":"https://preview.test/20s.mp4",'
-        '"previewUrlThumbSmall":'
-        '"https://static-proxy.strpst.com/previews/a/b/c/thumb-small",'
-        '"hlsPlaylist":"$playlist"}]}',
-      ),
+            '{"models":[{"username":"model-name","streamName":"83306615",'
+            '"isOnline":true,"previewUrl":"https://preview.test/20s.mp4",'
+            '"previewUrlThumbSmall":'
+            '"https://static-proxy.strpst.com/previews/a/b/c/thumb-small",'
+            '"hlsPlaylist":"$playlist"}]}',
+          ),
       playlist: const _FixtureResponse('#EXTM3U\n#EXTINF:2,\nsegment.ts'),
     });
     final api = GenericSiteApi(dio: dio);
@@ -832,8 +893,7 @@ void main() {
     );
   });
 
-  test('Stripchat feed filters paid shows and offline rooms by status',
-      () async {
+  test('Stripchat feed filters paid shows and offline rooms by status', () async {
     const base = 'https://strip-filter.fixture.test';
     const liveSite = SiteDef(
       id: 'stripchat',
@@ -848,21 +908,21 @@ void main() {
     dio.httpClientAdapter = _FixtureAdapter({
       '$base/api/front/models?limit=20&offset=0&primaryTag=girls&sortBy=stripRanking':
           const _FixtureResponse(
-        '{"models":['
-        '{"username":"public_room","status":"public","isLive":true,'
-        '"isOnline":true,"streamName":"111"},'
-        '{"username":"private_room","status":"privateShow","isLive":true,'
-        '"isOnline":true,"streamName":"222"},'
-        '{"username":"ticket_room","status":"groupShow","isLive":true,'
-        '"isOnline":true,"streamName":"333"},'
-        '{"username":"offline_room","status":"public","isLive":false,'
-        '"isOnline":true,"streamName":"444"},'
-        // Stripchat 下播房间的真实形态：status 仍是 public、isLive 仍是
-        // true，只有 isOnline:false —— 必须靠这个字段挡住。
-        '{"username":"offline_flag","status":"public","isLive":true,'
-        '"isOnline":false,"streamName":"555"}'
-        ']}',
-      ),
+            '{"models":['
+            '{"username":"public_room","status":"public","isLive":true,'
+            '"isOnline":true,"streamName":"111"},'
+            '{"username":"private_room","status":"privateShow","isLive":true,'
+            '"isOnline":true,"streamName":"222"},'
+            '{"username":"ticket_room","status":"groupShow","isLive":true,'
+            '"isOnline":true,"streamName":"333"},'
+            '{"username":"offline_room","status":"public","isLive":false,'
+            '"isOnline":true,"streamName":"444"},'
+            // Stripchat 下播房间的真实形态：status 仍是 public、isLive 仍是
+            // true，只有 isOnline:false —— 必须靠这个字段挡住。
+            '{"username":"offline_flag","status":"public","isLive":true,'
+            '"isOnline":false,"streamName":"555"}'
+            ']}',
+          ),
     });
     final api = GenericSiteApi(dio: dio);
 
@@ -870,133 +930,136 @@ void main() {
     expect(feed.map((item) => item.url), ['$base/public_room']);
   });
 
-  test('Stripchat newest tab reads /girls/new/ instead of an invalid sortBy',
-      () async {
-    expect(SourceCatalog.stripchatTags.map((tag) => tag.id), [
-      'girls',
-      'new',
-      'couples',
-      'asian',
-    ]);
-    expect(SourceCatalog.stripchatTags.map((tag) => tag.id),
-        isNot(contains('men')));
-    expect(SourceCatalog.stripchatTags.map((tag) => tag.id),
-        isNot(contains('trans')));
+  test(
+    'Stripchat newest tab reads /girls/new/ instead of an invalid sortBy',
+    () async {
+      expect(SourceCatalog.stripchatTags.map((tag) => tag.id), [
+        'girls',
+        'new',
+        'couples',
+        'asian',
+      ]);
+      expect(
+        SourceCatalog.stripchatTags.map((tag) => tag.id),
+        isNot(contains('men')),
+      );
+      expect(
+        SourceCatalog.stripchatTags.map((tag) => tag.id),
+        isNot(contains('trans')),
+      );
 
-    const base = 'https://strip-new.fixture.test';
-    const liveSite = SiteDef(
-      id: 'stripchat',
-      name: 'Strip fixture',
-      kind: SiteKind.live,
-      tags: SourceCatalog.stripchatTags,
-      color: 0,
-      letter: 'S',
-      mirrors: [base],
-    );
-    final dio = Dio();
-    final adapter = _FixtureAdapter({
-      '$base/girls/new/': const _FixtureResponse(
-        '<html><script>window.__STATE__ = '
-        '{"models":[{"username":"new-girl-room","status":"public",'
-        '"isOnline":true,"streamName":"888","id":888}],'
-        '"other":[]};</script></html>',
-      ),
-    });
-    dio.httpClientAdapter = adapter;
+      const base = 'https://strip-new.fixture.test';
+      const liveSite = SiteDef(
+        id: 'stripchat',
+        name: 'Strip fixture',
+        kind: SiteKind.live,
+        tags: SourceCatalog.stripchatTags,
+        color: 0,
+        letter: 'S',
+        mirrors: [base],
+      );
+      final dio = Dio();
+      final adapter = _FixtureAdapter({
+        '$base/girls/new/': const _FixtureResponse(
+          '<html><script>window.__STATE__ = '
+          '{"models":[{"username":"new-girl-room","status":"public",'
+          '"isOnline":true,"streamName":"888","id":888}],'
+          '"other":[]};</script></html>',
+        ),
+      });
+      dio.httpClientAdapter = adapter;
 
-    final feed = await GenericSiteApi(dio: dio).fetchFeed(
-      liveSite,
-      tagId: 'new',
-      limit: 1,
-    );
+      final feed = await GenericSiteApi(
+        dio: dio,
+      ).fetchFeed(liveSite, tagId: 'new', limit: 1);
 
-    expect(feed.single.url, '$base/new-girl-room');
-    expect(adapter.requests.single.uri.path, '/girls/new/');
-    // 2026-11-28 实证：sortBy 只接受 stripRanking，newModels 会 400；
-    // "最新"必须走 SSR 主题页。
-    expect(
-      adapter.requests.where((r) => r.uri.path.contains('/api/')),
-      isEmpty,
-    );
-  });
+      expect(feed.single.url, '$base/new-girl-room');
+      expect(adapter.requests.single.uri.path, '/girls/new/');
+      // 2026-11-28 实证：sortBy 只接受 stripRanking，newModels 会 400；
+      // "最新"必须走 SSR 主题页。
+      expect(
+        adapter.requests.where((r) => r.uri.path.contains('/api/')),
+        isEmpty,
+      );
+    },
+  );
 
-  test('Stripchat asian tab reads the themed SSR page, never duplicates girls',
-      () async {
-    const base = 'https://strip-asian.fixture.test';
-    const liveSite = SiteDef(
-      id: 'stripchat',
-      name: 'Strip fixture',
-      kind: SiteKind.live,
-      tags: SourceCatalog.stripchatTags,
-      color: 0,
-      letter: 'S',
-      mirrors: [base],
-    );
-    final dio = Dio();
-    final adapter = _FixtureAdapter({
-      '$base/girls/asian/': const _FixtureResponse(
-        '<html><script>window.__STATE__ = '
-        '{"models":[{"username":"asian-room","status":"public",'
-        '"isOnline":true,"streamName":"777","id":777}],'
-        '"other":[]};</script></html>',
-      ),
-    });
-    dio.httpClientAdapter = adapter;
+  test(
+    'Stripchat asian tab reads the themed SSR page, never duplicates girls',
+    () async {
+      const base = 'https://strip-asian.fixture.test';
+      const liveSite = SiteDef(
+        id: 'stripchat',
+        name: 'Strip fixture',
+        kind: SiteKind.live,
+        tags: SourceCatalog.stripchatTags,
+        color: 0,
+        letter: 'S',
+        mirrors: [base],
+      );
+      final dio = Dio();
+      final adapter = _FixtureAdapter({
+        '$base/girls/asian/': const _FixtureResponse(
+          '<html><script>window.__STATE__ = '
+          '{"models":[{"username":"asian-room","status":"public",'
+          '"isOnline":true,"streamName":"777","id":777}],'
+          '"other":[]};</script></html>',
+        ),
+      });
+      dio.httpClientAdapter = adapter;
 
-    final feed = await GenericSiteApi(dio: dio).fetchFeed(
-      liveSite,
-      tagId: 'asian',
-      limit: 1,
-    );
+      final feed = await GenericSiteApi(
+        dio: dio,
+      ).fetchFeed(liveSite, tagId: 'asian', limit: 1);
 
-    expect(feed.single.url, '$base/asian-room');
-    expect(adapter.requests, hasLength(1));
-    expect(adapter.requests.single.uri.path, '/girls/asian/');
-    expect(
-      adapter.requests.where((r) => r.uri.path.contains('/api/')),
-      isEmpty,
-    );
-  });
+      expect(feed.single.url, '$base/asian-room');
+      expect(adapter.requests, hasLength(1));
+      expect(adapter.requests.single.uri.path, '/girls/asian/');
+      expect(
+        adapter.requests.where((r) => r.uri.path.contains('/api/')),
+        isEmpty,
+      );
+    },
+  );
 
-  test('Stripchat themed SSR failure never falls back to the girls API',
-      () async {
-    const base = 'https://strip-asian-fail.fixture.test';
-    const liveSite = SiteDef(
-      id: 'stripchat',
-      name: 'Strip fixture',
-      kind: SiteKind.live,
-      tags: SourceCatalog.stripchatTags,
-      color: 0,
-      letter: 'S',
-      mirrors: [base],
-    );
-    final dio = Dio();
-    final adapter = _FixtureAdapter(const {});
-    dio.httpClientAdapter = adapter;
+  test(
+    'Stripchat themed SSR failure never falls back to the girls API',
+    () async {
+      const base = 'https://strip-asian-fail.fixture.test';
+      const liveSite = SiteDef(
+        id: 'stripchat',
+        name: 'Strip fixture',
+        kind: SiteKind.live,
+        tags: SourceCatalog.stripchatTags,
+        color: 0,
+        letter: 'S',
+        mirrors: [base],
+      );
+      final dio = Dio();
+      final adapter = _FixtureAdapter(const {});
+      dio.httpClientAdapter = adapter;
 
-    // SSR 全部失败时应当报错/空结果，而不是偷偷换成 girls API 的重复内容。
-    await expectLater(
-      GenericSiteApi(dio: dio).fetchFeed(
-        liveSite,
-        tagId: 'asian',
-        limit: 1,
-      ),
-      throwsA(anything),
-    );
-    // 绝不回退 girls API：那会把"亚"页变成"女"页的重复内容。
-    expect(
-      adapter.requests.where((r) => r.uri.path.contains('/api/')),
-      isEmpty,
-    );
-  });
+      // SSR 全部失败时应当报错/空结果，而不是偷偷换成 girls API 的重复内容。
+      await expectLater(
+        GenericSiteApi(dio: dio).fetchFeed(liveSite, tagId: 'asian', limit: 1),
+        throwsA(anything),
+      );
+      // 绝不回退 girls API：那会把"亚"页变成"女"页的重复内容。
+      expect(
+        adapter.requests.where((r) => r.uri.path.contains('/api/')),
+        isEmpty,
+      );
+    },
+  );
 
-  test('RedTube cards use data-o_thumb thumbnails and bare numeric URLs',
-      () async {
-    final site = SourceCatalog.redtube;
-    final base = site.primaryHost.replaceAll(RegExp(r'/$'), '');
-    final adapter = _FixtureAdapter({
-      '$base/?page=1': _FixtureResponse(
-        _html('''
+  test(
+    'RedTube cards use data-o_thumb thumbnails and bare numeric URLs',
+    () async {
+      final site = SourceCatalog.redtube;
+      final base = site.primaryHost.replaceAll(RegExp(r'/$'), '');
+      final adapter = _FixtureAdapter({
+        '$base/mostviewed?page=1': _FixtureResponse(
+          _html('''
           <li id="video_list267756101" class="js-pop thumbnail-card">
             <div class="video_block_wrapper">
               <span class="video_thumb_wrap">
@@ -1011,35 +1074,35 @@ void main() {
             </div>
           </li>
         '''),
-      ),
-    });
-    final dio = Dio()..httpClientAdapter = adapter;
-    final feed = await GenericSiteApi(dio: dio).fetchFeed(
-      site,
-      tagId: 'hot',
-      limit: 1,
-    );
+        ),
+      });
+      final dio = Dio()..httpClientAdapter = adapter;
+      final feed = await GenericSiteApi(
+        dio: dio,
+      ).fetchFeed(site, tagId: 'hot', limit: 1);
 
-    expect(feed, hasLength(1));
-    expect(feed.single.url, '$base/267756101');
-    expect(feed.single.title, 'Hot Couple Alpha');
-    expect(
-      feed.single.thumb,
-      'https://pix-cdn77.rdtcdn.com/x/original.mp4/plain/rs:fit:384:216?hash=b&validto=1',
-    );
-  });
+      expect(feed, hasLength(1));
+      expect(feed.single.url, '$base/267756101');
+      expect(feed.single.title, 'Hot Couple Alpha');
+      expect(
+        feed.single.thumb,
+        'https://pix-cdn77.rdtcdn.com/x/original.mp4/plain/rs:fit:384:216?hash=b&validto=1',
+      );
+    },
+  );
 
-  test('RedTube detail resolves mediaDefinitions index before playback',
-      () async {
-    final site = SourceCatalog.redtube;
-    const pageUrl = 'https://www.redtube.com/267756101';
-    const hlsIndex = 'https://www.redtube.com/media/hls?s=abc';
-    const hlsCdn =
-        'https://im-h-ph.rdtcdn.com/hls/c6251/720P/master.m3u8?token=1';
-    final dio = Dio();
-    dio.httpClientAdapter = _FixtureAdapter({
-      pageUrl: _FixtureResponse(
-        _html('''
+  test(
+    'RedTube detail resolves mediaDefinitions index before playback',
+    () async {
+      final site = SourceCatalog.redtube;
+      const pageUrl = 'https://www.redtube.com/267756101';
+      const hlsIndex = 'https://www.redtube.com/media/hls?s=abc';
+      const hlsCdn =
+          'https://im-h-ph.rdtcdn.com/hls/c6251/720P/master.m3u8?token=1';
+      final dio = Dio();
+      dio.httpClientAdapter = _FixtureAdapter({
+        pageUrl: _FixtureResponse(
+          _html('''
           <meta property="og:image"
             content="https://pix-cdn77.rdtcdn.com/x.jpg?hash=c&amp;validto=1">
           <script>
@@ -1049,31 +1112,37 @@ void main() {
             ]};
           </script>
         '''),
-      ),
-      hlsIndex: _FixtureResponse(
-        jsonEncode([
-          {
-            'format': 'hls',
-            'quality': '720',
-            'width': 720,
-            'height': 404,
-            'videoUrl': hlsCdn,
-          },
-        ]),
-      ),
-    });
+        ),
+        hlsIndex: _FixtureResponse(
+          jsonEncode([
+            {
+              'format': 'hls',
+              'quality': '720',
+              'width': 720,
+              'height': 404,
+              'videoUrl': hlsCdn,
+            },
+          ]),
+        ),
+      });
 
-    final detail = await GenericSiteApi(dio: dio).getVideoDetail(site, pageUrl);
-    final urls = detail.streams.map((stream) => stream.url).toList();
+      final detail = await GenericSiteApi(
+        dio: dio,
+      ).getVideoDetail(site, pageUrl);
+      final urls = detail.streams.map((stream) => stream.url).toList();
 
-    expect(urls, contains(hlsCdn));
-    expect(
-      urls,
-      isNot(contains(hlsIndex)),
-      reason: 'the JSON index itself is not a playable media URL',
-    );
-    expect(detail.thumb, 'https://pix-cdn77.rdtcdn.com/x.jpg?hash=c&validto=1');
-  });
+      expect(urls, contains(hlsCdn));
+      expect(
+        urls,
+        isNot(contains(hlsIndex)),
+        reason: 'the JSON index itself is not a playable media URL',
+      );
+      expect(
+        detail.thumb,
+        'https://pix-cdn77.rdtcdn.com/x.jpg?hash=c&validto=1',
+      );
+    },
+  );
 
   test('catalog keeps stable sources only after removing broken VODs', () {
     final enabled = SourceCatalog.defaultEnabledVideoIds;
@@ -1175,15 +1244,16 @@ void main() {
         ),
       });
       final dio = Dio()..httpClientAdapter = adapter;
-      final feed = await GenericSiteApi(dio: dio).fetchFeed(
-        site,
-        tagId: 'new',
-        limit: 1,
-      );
+      final feed = await GenericSiteApi(
+        dio: dio,
+      ).fetchFeed(site, tagId: 'new', limit: 1);
 
       expect(feed, hasLength(1), reason: site.id);
-      expect(feed.single.thumb, endsWith('/thumbs/${site.id}-alpha.jpg'),
-          reason: site.id);
+      expect(
+        feed.single.thumb,
+        endsWith('/thumbs/${site.id}-alpha.jpg'),
+        reason: site.id,
+      );
       expect(feed.single.duration, '12:34', reason: site.id);
     }
   });
@@ -1213,11 +1283,9 @@ void main() {
       ),
     });
     final dio = Dio()..httpClientAdapter = adapter;
-    final feed = await GenericSiteApi(dio: dio).fetchFeed(
-      site,
-      tagId: 'hot',
-      limit: 1,
-    );
+    final feed = await GenericSiteApi(
+      dio: dio,
+    ).fetchFeed(site, tagId: 'hot', limit: 1);
     expect(feed, hasLength(1));
     // /out 链接必须被解成合作站真实播放页
     expect(
@@ -1225,8 +1293,10 @@ void main() {
       'https://fhgte.com/videos/tyAyMU?utm_campaign=pbw_free&v=3',
     );
     expect(feed.single.title, 'Urban Beauties Alpha');
-    expect(feed.single.thumb,
-        'https://c3.ttcache.com/thumbnail/EEAcMVrn4fm/288x162/20.jpg');
+    expect(
+      feed.single.thumb,
+      'https://c3.ttcache.com/thumbnail/EEAcMVrn4fm/288x162/20.jpg',
+    );
     expect(feed.single.duration, '22:06');
   });
 
@@ -1275,23 +1345,22 @@ void main() {
       ),
     });
     final dio = Dio()..httpClientAdapter = adapter;
-    final feed = await GenericSiteApi(dio: dio).fetchFeed(
-      site,
-      tagId: 'asian',
-      limit: 1,
-    );
+    final feed = await GenericSiteApi(
+      dio: dio,
+    ).fetchFeed(site, tagId: 'asian', limit: 1);
     expect(feed, hasLength(1));
     // /o.php 外链必须被离线解成合作站真实播放页
     expect(feed.single.url, 'https://icpvid.com/v/DO8i');
   });
 
-  test('tubeSafari keeps /video?id= cards and searches via /search/{q}',
-      () async {
-    final site = SourceCatalog.tubesafari;
-    final base = site.primaryHost.replaceAll(RegExp(r'/$'), '');
-    final adapter = _FixtureAdapter({
-      '$base/search/new': _FixtureResponse(
-        _html('''
+  test(
+    'tubeSafari keeps /video?id= cards and searches via /search/{q}',
+    () async {
+      final site = SourceCatalog.tubesafari;
+      final base = site.primaryHost.replaceAll(RegExp(r'/$'), '');
+      final adapter = _FixtureAdapter({
+        '$base/search/new': _FixtureResponse(
+          _html('''
           <a target="_blank" rel="nofollow" class="xktc opop trigger_pop"
              href="/video?id=xv89494822" title="Safari New Alpha">
             <img class="trigger_pop vid_thumbnail roll vtx"
@@ -1300,27 +1369,27 @@ void main() {
             <span class="duration">12:02</span>
           </a>
         '''),
-      ),
-    });
-    final dio = Dio()..httpClientAdapter = adapter;
-    final feed = await GenericSiteApi(dio: dio).fetchFeed(
-      site,
-      tagId: 'new',
-      limit: 1,
-    );
-    expect(feed, hasLength(1));
-    // tubeSafari 条目保留站内中转页（详情页内嵌 xvideos 播放器）。
-    expect(feed.single.url, '$base/video?id=xv89494822');
-    expect(feed.single.title, 'Safari New Alpha');
-  });
+        ),
+      });
+      final dio = Dio()..httpClientAdapter = adapter;
+      final feed = await GenericSiteApi(
+        dio: dio,
+      ).fetchFeed(site, tagId: 'new', limit: 1);
+      expect(feed, hasLength(1));
+      // tubeSafari 条目保留站内中转页（详情页内嵌 xvideos 播放器）。
+      expect(feed.single.url, '$base/video?id=xv89494822');
+      expect(feed.single.title, 'Safari New Alpha');
+    },
+  );
 
-  test('pornKai keeps /view?key= cards and searches via /videos?q={q}',
-      () async {
-    final site = SourceCatalog.pornkai;
-    final base = site.primaryHost;
-    final adapter = _FixtureAdapter({
-      '$base/videos?q=new': _FixtureResponse(
-        _html('''
+  test(
+    'pornKai keeps /view?key= cards and searches via /videos?q={q}',
+    () async {
+      final site = SourceCatalog.pornkai;
+      final base = site.primaryHost;
+      final adapter = _FixtureAdapter({
+        '$base/videos?q=new': _FixtureResponse(
+          _html('''
           <a target="_blank" rel="nofollow" class="thumbnail_link th_derp trigger_pop"
              href="/view?key=67b2e05707d2b">
             <span class="trigger_pop th_wrap">Kai New Alpha</span>
@@ -1331,20 +1400,21 @@ void main() {
             <div class="thumbnail_video_length"><i class="far fa-clock"></i> 8:09</div>
           </a>
         '''),
-      ),
-    });
-    final dio = Dio()..httpClientAdapter = adapter;
-    final feed = await GenericSiteApi(dio: dio).fetchFeed(
-      site,
-      tagId: 'new',
-      limit: 1,
-    );
-    expect(feed, hasLength(1));
-    // pornKai 条目保留站内详情页（详情页内嵌 videopornl.com/embed）。
-    expect(feed.single.url, '$base/view?key=67b2e05707d2b');
-    expect(feed.single.thumb,
-        'https://ei.phncdn.com/videos/202502/17/kai-new-alpha.jpg');
-  });
+        ),
+      });
+      final dio = Dio()..httpClientAdapter = adapter;
+      final feed = await GenericSiteApi(
+        dio: dio,
+      ).fetchFeed(site, tagId: 'new', limit: 1);
+      expect(feed, hasLength(1));
+      // pornKai 条目保留站内详情页（详情页内嵌 videopornl.com/embed）。
+      expect(feed.single.url, '$base/view?key=67b2e05707d2b');
+      expect(
+        feed.single.thumb,
+        'https://ei.phncdn.com/videos/202502/17/kai-new-alpha.jpg',
+      );
+    },
+  );
 
   test('faphouse long_trailers main video survives both filters', () async {
     // fhgte 卡 301 落点 faphouse：主片质量映射在 &quot; 转义的 JSON 里，
@@ -1354,14 +1424,18 @@ void main() {
     String mk(int q) =>
         'https://video-pr.xhcdn.com/key=x3MMpUjNj8STIO6Fv-+NrQ,end=1793152800'
         '/data=38.47.115.236/speed=0k/0X/0XmK1O/long_trailers/$q.mp4';
-    final escaped = {
-      '"240"': '"${mk(240)}"',
-      '"480"': '"${mk(480)}"',
-      '"1080"': '"${mk(1080)}"',
-    }.entries
-        .map((e) => '{&quot;width&quot;:0,&quot;label&quot;:&quot;${e.key}'
-            '&quot;,&quot;file&quot;:${e.value}}')
-        .join(',');
+    final escaped =
+        {
+              '"240"': '"${mk(240)}"',
+              '"480"': '"${mk(480)}"',
+              '"1080"': '"${mk(1080)}"',
+            }.entries
+            .map(
+              (e) =>
+                  '{&quot;width&quot;:0,&quot;label&quot;:&quot;${e.key}'
+                  '&quot;,&quot;file&quot;:${e.value}}',
+            )
+            .join(',');
     final dio = Dio();
     dio.httpClientAdapter = _FixtureAdapter({
       pageUrl: _FixtureResponse(
@@ -1379,30 +1453,36 @@ void main() {
     );
   });
 
-  test('vidzx real source.mp4 passes preview filter while _preview drops',
-      () async {
-    const pageUrl = 'https://vidzx.org/video/161532/taylor-blake';
-    const main = 'https://a.trueamateurporn.org/sources/58ed479c/source.mp4';
-    const preview = 'https://a.trueamateurporn.org/sources/58ed479c/_preview.mp4';
-    final dio = Dio();
-    dio.httpClientAdapter = _FixtureAdapter({
-      pageUrl: _FixtureResponse(
-        _html('''
+  test(
+    'vidzx real source.mp4 passes preview filter while _preview drops',
+    () async {
+      const pageUrl = 'https://vidzx.org/video/161532/taylor-blake';
+      const main = 'https://a.trueamateurporn.org/sources/58ed479c/source.mp4';
+      const preview =
+          'https://a.trueamateurporn.org/sources/58ed479c/_preview.mp4';
+      final dio = Dio();
+      dio.httpClientAdapter = _FixtureAdapter({
+        pageUrl: _FixtureResponse(
+          _html('''
           <video src="$preview" muted autoplay></video>
           <script type="application/ld+json">{"contentUrl":"$main"}</script>
         '''),
-      ),
-    });
+        ),
+      });
 
-    final detail = await GenericSiteApi(dio: dio).getVideoDetail(site, pageUrl);
-    final urls = detail.streams.map((s) => s.url).toList();
+      final detail = await GenericSiteApi(
+        dio: dio,
+      ).getVideoDetail(site, pageUrl);
+      final urls = detail.streams.map((s) => s.url).toList();
 
-    expect(urls, contains(main));
-    expect(urls, isNot(contains(preview)));
-  });
+      expect(urls, contains(main));
+      expect(urls, isNot(contains(preview)));
+    },
+  );
 }
 
-String _html(String body) => '<!doctype html><html><head>$body</head><body>'
+String _html(String body) =>
+    '<!doctype html><html><head>$body</head><body>'
     '${List.filled(400, 'fixture').join()}</body></html>';
 
 class _FixtureResponse {

@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:math';
 
 import 'package:flutter/material.dart';
 import 'package:package_info_plus/package_info_plus.dart';
@@ -24,7 +23,6 @@ import 'search_screen.dart';
 import 'huangguo_web_page.dart';
 import 'langmei_page.dart';
 import 'site_feed_page.dart';
-import 'site_tag_directory_page.dart';
 
 /// Primary home: site list + bottom search (always multi-site).
 class HomePage extends StatefulWidget {
@@ -61,7 +59,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     _settings = context.read<AppSettings>();
     _lastAggressive = _settings!.aggressivePrewarm;
     _settings!.addListener(_onAppSettingsChanged);
-    _loadVersion();    WidgetsBinding.instance.addPostFrameCallback((_) {
+    _loadVersion();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       // Starts DURING the background domain probe (which fires at ~800ms),
       // not after it: the prewarm is light (2 site cards → list + first two
@@ -84,8 +83,10 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     if (s.aggressivePrewarm) {
       final layout = context.read<LayoutSettings>();
       for (final site in layout.enabledVideoSites) {
-        if (site.tags.isEmpty) continue;
-        FeedListCache.clear('${site.id}_${site.tags.first.id}');
+        if (site.directoryTags.isEmpty) continue;
+        FeedListCache.clear(
+          'directory_${site.id}_${site.directoryTags.first.id}',
+        );
       }
       _prewarmStarted = false;
       unawaited(_prewarmHomeFeeds());
@@ -126,29 +127,17 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     try {
       if (site.id == 'huangguo') {
         // 黄果站内入口：网页版卡片网格页（无底部 Tab），点卡片进播放器。
-        await Navigator.of(context).push(
-          MaterialPageRoute(builder: (_) => HuangGuoWebPage(site: site)),
-        );
+        await Navigator.of(
+          context,
+        ).push(MaterialPageRoute(builder: (_) => HuangGuoWebPage(site: site)));
         return;
       }
       if (site.isLangmeiParser) {
         // 浪妹系站内入口（内置卡片或自添加解析）：动态标签栏 + 搜索 +
         // 网格专用页（隐私会话）。
-        await Navigator.of(context).push(
-          MaterialPageRoute(builder: (_) => LangmeiPage(site: site)),
-        );
-        return;
-      }
-      // 「直达标签页」开关（默认关）：带底部 tab 栏的站点卡片点开直接进
-      // 标签目录页 —— 底部 tab 栏（前 4 个内容 tab + 标签 tab）整根移除，
-      // 标签目录页本身就是无 tab 栏的独立页。
-      if (site.tags.isNotEmpty &&
-          context.read<AppSettings>().directTagOpen) {
-        await Navigator.of(context).push(
-          MaterialPageRoute(
-            builder: (_) => SiteTagDirectoryPage(site: site),
-          ),
-        );
+        await Navigator.of(
+          context,
+        ).push(MaterialPageRoute(builder: (_) => LangmeiPage(site: site)));
         return;
       }
       await Navigator.of(
@@ -214,15 +203,14 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     final aggressive = settings.aggressivePrewarm;
     MediaPrewarm.instance.setEnabled(aggressive);
     // 标准预热（与后台域名测速并行跑，600ms 即启动）：全部视频站点卡片
-    // 并行，抓默认标签页列表并预热列表内全部卡片的详情页 —— 点进任何一张
-    // 卡片都跳过详情网络请求。随机页站点（Jable 等）由预热"计划"随机页，
-    // 信息流消费同一页再从下一页续抓，预热结果不再被随机化丢弃。
-    // 激进预加载（开关，默认关）在此之上只追加一层：排最前的
+    // 并行，抓分类目录默认标签的完整第一页，最多预热前 12 条详情。
+    // 标签页消费同一份缓存并从第二页续载，避免跳页漏项和重复请求。
+    // 激进预加载在此之上只追加一层：排最前的
     // [MediaPrewarm.maxWarmPlayers] 个站点，首条视频的解码器预缓冲。
     final sites = context
         .read<LayoutSettings>()
         .enabledVideoSites
-        .where((s) => s.ready && s.tags.isNotEmpty)
+        .where((s) => s.ready && s.directoryTags.isNotEmpty)
         .toList(growable: false);
     // Independent site fetches run in parallel: one wave instead of a chain.
     await Future.wait(
@@ -230,14 +218,12 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         final siteIndex = entry.key;
         final site = entry.value;
         if (!mounted || runId != _prewarmRun) return;
-        final tag = site.tags.first;
-        final cacheKey = '${site.id}_${tag.id}';
+        final tag = site.directoryTags.first;
+        final cacheKey = 'directory_${site.id}_${tag.id}';
         if (FeedListCache.take(cacheKey) != null) return;
-        final randomized = SourceCatalog.usesRandomizedGenericFeed(site);
         try {
-          // 随机页站点的计划页由这里随机选好（每次预热运行都不同），
-          // 信息流 initState 消费同一页并从下一页续抓。
-          final page = randomized ? 1 + Random().nextInt(10) : 1;
+          // 分类目录保持上游分页顺序；不使用随机信息流页码。
+          const page = 1;
           final list = await _fetchPrewarmList(site, tag, page: page);
           if (!mounted || runId != _prewarmRun || list.isEmpty) return;
           FeedListCache.put(
@@ -246,13 +232,13 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               items: list,
               seen: <String>{for (final item in list) item.viewkey},
               index: 0,
-              sourcePage: randomized ? page : null,
+              sourcePage: page,
             ),
           );
-          // Warm EVERY card's detail in the staged list, sequentially per
+          // Warm at most twelve card details, sequentially per
           // site (one request per host at a time; the sites themselves run
           // in parallel). Backgrounding the app stops the walk early.
-          for (var i = 0; i < list.length; i++) {
+          for (var i = 0; i < list.length && i < 12; i++) {
             if (!mounted ||
                 runId != _prewarmRun ||
                 WidgetsBinding.instance.lifecycleState !=
@@ -265,12 +251,14 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 detail != null &&
                 siteIndex < MediaPrewarm.maxWarmPlayers) {
               // Fire-and-forget：预热失败静默放弃，播放页自动走冷启动。
-              unawaited(MediaPrewarm.instance.warm(
-                site: site,
-                item: list[i],
-                detail: detail,
-                qualityCap: settings.qualityCap,
-              ));
+              unawaited(
+                MediaPrewarm.instance.warm(
+                  site: site,
+                  item: list[i],
+                  detail: detail,
+                  qualityCap: settings.qualityCap,
+                ),
+              );
             }
           }
         } catch (_) {}
@@ -350,13 +338,13 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     switch (site.id) {
       case 'pornhub':
         if (tag.id == 'asian') {
-          return context.read<PhubApi>().fetchAsian(limit: 12, maxUrls: 2);
+          return context.read<PhubApi>().fetchAsian(limit: 40, maxUrls: 2);
         }
-        return context.read<PhubApi>().fetchRecommend(limit: 12, maxUrls: 2);
+        return context.read<PhubApi>().fetchRecommend(limit: 40, maxUrls: 2);
       case 'xvideos':
-        return context.read<XvideosApi>().fetchFeed(limit: 12, maxUrls: 2);
+        return context.read<XvideosApi>().fetchFeed(limit: 40, maxUrls: 2);
       case 'mitao':
-        return context.read<MitaoApi>().fetchZhong(limit: 12, maxPages: 2);
+        return context.read<MitaoApi>().fetchZhong(limit: 40, maxPages: 2);
       case 'huangguo':
         // 黄果 opens HuangGuoWebPage, which does not consume
         // FeedListCache — skip prewarm so we never spend network on a cache
@@ -367,7 +355,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           site,
           tagId: tag.id,
           page: page,
-          limit: 12,
+          limit: 40,
         );
     }
   }
@@ -476,6 +464,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       ),
     );
   }
+
   /// 长按卡片手动更换站点域名（设置开关开启时才可用）。
   /// 保存后走 MirrorRanker 持久化存储，重启仍生效；立即用于后续抓取。
   Future<void> _showMirrorOverrideDialog(SiteDef site) async {
@@ -489,8 +478,10 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       context: context,
       builder: (dctx) => AlertDialog(
         backgroundColor: const Color(0xFF2A2A2A),
-        title: Text('更换 ${site.name} 域名',
-            style: const TextStyle(color: Colors.white)),
+        title: Text(
+          '更换 ${site.name} 域名',
+          style: const TextStyle(color: Colors.white),
+        ),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -522,8 +513,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           if (current != null)
             TextButton(
               onPressed: () => Navigator.pop(dctx, false),
-              child: const Text('清除',
-                  style: TextStyle(color: Colors.white54)),
+              child: const Text('清除', style: TextStyle(color: Colors.white54)),
             ),
           TextButton(
             onPressed: () => Navigator.pop(dctx, null),
@@ -531,8 +521,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           ),
           TextButton(
             onPressed: () => Navigator.pop(dctx, true),
-            child:
-                const Text('保存', style: TextStyle(color: Color(0xFFFF6B35))),
+            child: const Text('保存', style: TextStyle(color: Color(0xFFFF6B35))),
           ),
         ],
       ),
@@ -666,9 +655,7 @@ class _SwipeSiteTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final effectiveSubtitle = down
-        ? '域名异常，长按卡片可更换域名'
-        : subtitle;
+    final effectiveSubtitle = down ? '域名异常，长按卡片可更换域名' : subtitle;
     final tile = RepaintBoundary(
       child: Card(
         color: down ? const Color(0xFF161616) : const Color(0xFF2A2A2A),
@@ -695,9 +682,7 @@ class _SwipeSiteTile extends StatelessWidget {
                   : Text(
                       effectiveSubtitle,
                       style: TextStyle(
-                        color: down
-                            ? const Color(0xFFC69A55)
-                            : Colors.white38,
+                        color: down ? const Color(0xFFC69A55) : Colors.white38,
                         fontSize: 12,
                       ),
                     ),
@@ -806,9 +791,7 @@ class _SiteFoldTile extends StatelessWidget {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Text(
-                    expanded
-                        ? '收起点播站点'
-                        : '展开更多点播站点（还有 $restCount 个）',
+                    expanded ? '收起点播站点' : '展开更多点播站点（还有 $restCount 个）',
                     style: const TextStyle(color: Colors.white70, fontSize: 13),
                   ),
                   const SizedBox(width: 6),

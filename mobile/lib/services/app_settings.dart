@@ -3,7 +3,6 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../utils/http_client.dart';
 
-
 /// Lightweight user prefs.
 class AppSettings extends ChangeNotifier {
   static const _kSkipIntro = 'skip_intro_10s';
@@ -28,7 +27,6 @@ class AppSettings extends ChangeNotifier {
   static const _kHuangguoDomain = 'huangguo_domain_v1';
   static const _kManualMirror = 'manual_mirror_override_enabled';
   static const _kAggressivePrewarm = 'aggressive_prewarm_enabled';
-  static const _kDirectTagOpen = 'site_feed_direct_tag_open';
 
   bool _skipIntro = true;
   bool _muted = false;
@@ -43,7 +41,6 @@ class AppSettings extends ChangeNotifier {
   bool _showFastForwardButton = true;
   bool _manualMirrorEnabled = false;
   bool _aggressivePrewarm = true;
-  bool _directTagOpen = false;
 
   /// 跳过片头按档位规则（可配置，折叠在“跳过片头”里）：
   /// 视频时长 ≥ 对应档位阈值（秒）时跳过该档秒数，取满足的最大档；
@@ -88,23 +85,18 @@ class AppSettings extends ChangeNotifier {
   /// 站点卡片首条视频的解码器预缓冲，点开卡片近乎秒播。耗流量耗电。
   bool get aggressivePrewarm => _aggressivePrewarm;
 
-  /// 直达标签页（默认关）：开启后，主页「底下带 tab 栏」的站点卡片点开
-  /// 直接进入标签目录页，不再展示底部 tab 栏（信息流 tab 全部移除）。
-  bool get directTagOpen => _directTagOpen;
-
   int get skipIntroMinSec => _skipIntroMinSec;
 
   /// 四档 (阈值秒, 跳过秒)。从低到高排列。缓存复用，档位变更时失效重建。
   List<(int atSec, int skipSec)>? _tiers;
-  List<(int atSec, int skipSec)> get skipIntroTiers =>
-      _tiers ??= _buildTiers();
+  List<(int atSec, int skipSec)> get skipIntroTiers => _tiers ??= _buildTiers();
 
   List<(int atSec, int skipSec)> _buildTiers() => [
-        (_skipTier1At, _skipTier1Sec),
-        (_skipTier2At, _skipTier2Sec),
-        (_skipTier3At, _skipTier3Sec),
-        (_skipTier4At, _skipTier4Sec),
-      ];
+    (_skipTier1At, _skipTier1Sec),
+    (_skipTier2At, _skipTier2Sec),
+    (_skipTier3At, _skipTier3Sec),
+    (_skipTier4At, _skipTier4Sec),
+  ];
 
   void _invalidateTiers() => _tiers = null;
 
@@ -115,21 +107,16 @@ class AppSettings extends ChangeNotifier {
       _muted = p.getBool(_kMuted) ?? false;
       _qualityCap = p.getInt(_kQualityCap) ?? 0;
       final iosDefault = defaultTargetPlatform == TargetPlatform.iOS;
-      _showSiteBackButton =
-          p.getBool(_kShowSiteBackButton) ?? !iosDefault;
-      _showSearchBackButton =
-          p.getBool(_kShowSearchBackButton) ?? !iosDefault;
-      _showFullscreenButton =
-          p.getBool(_kShowFullscreenButton) ?? !iosDefault;
+      _showSiteBackButton = p.getBool(_kShowSiteBackButton) ?? !iosDefault;
+      _showSearchBackButton = p.getBool(_kShowSearchBackButton) ?? !iosDefault;
+      _showFullscreenButton = p.getBool(_kShowFullscreenButton) ?? !iosDefault;
       _showMuteButton = p.getBool(_kShowMuteButton) ?? !iosDefault;
       _autoRotate = p.getBool(_kAutoRotate) ?? true;
       _autoLowerOnStall = p.getBool(_kAutoLowerOnStall) ?? true;
       _showFastForwardButton = p.getBool(_kShowFastForwardButton) ?? true;
       _manualMirrorEnabled = p.getBool(_kManualMirror) ?? false;
       _aggressivePrewarm = p.getBool(_kAggressivePrewarm) ?? true;
-      _directTagOpen = p.getBool(_kDirectTagOpen) ?? false;
-      _skipIntroMinSec =
-          (p.getInt(_kSkipIntroMinSec) ?? 45).clamp(5, 7200);
+      _skipIntroMinSec = (p.getInt(_kSkipIntroMinSec) ?? 45).clamp(5, 7200);
       _skipTier1At = (p.getInt(_kSkipTier1At) ?? 100).clamp(1, 7200);
       _skipTier1Sec = (p.getInt(_kSkipTier1Sec) ?? 10).clamp(1, 600);
       _skipTier2At = (p.getInt(_kSkipTier2At) ?? 600).clamp(1, 7200);
@@ -159,31 +146,43 @@ class AppSettings extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> setSkipIntro(bool v) =>
-      _setBool(_kSkipIntro, v,
-          current: _skipIntro, apply: (n) => _skipIntro = n);
+  Future<void> setSkipIntro(bool v) => _setBool(
+    _kSkipIntro,
+    v,
+    current: _skipIntro,
+    apply: (n) => _skipIntro = n,
+  );
 
   Future<void> setMuted(bool v) =>
       _setBool(_kMuted, v, current: _muted, apply: (n) => _muted = n);
 
-  Future<void> setAutoRotate(bool v) =>
-      _setBool(_kAutoRotate, v,
-          current: _autoRotate, apply: (n) => _autoRotate = n);
+  Future<void> setAutoRotate(bool v) => _setBool(
+    _kAutoRotate,
+    v,
+    current: _autoRotate,
+    apply: (n) => _autoRotate = n,
+  );
 
-  Future<void> setAutoLowerOnStall(bool v) =>
-      _setBool(_kAutoLowerOnStall, v,
-          current: _autoLowerOnStall, apply: (n) => _autoLowerOnStall = n);
+  Future<void> setAutoLowerOnStall(bool v) => _setBool(
+    _kAutoLowerOnStall,
+    v,
+    current: _autoLowerOnStall,
+    apply: (n) => _autoLowerOnStall = n,
+  );
 
-  Future<void> setManualMirrorEnabled(bool v) =>
-      _setBool(_kManualMirror, v,
-          current: _manualMirrorEnabled, apply: (n) => _manualMirrorEnabled = n);
+  Future<void> setManualMirrorEnabled(bool v) => _setBool(
+    _kManualMirror,
+    v,
+    current: _manualMirrorEnabled,
+    apply: (n) => _manualMirrorEnabled = n,
+  );
 
-  Future<void> setAggressivePrewarm(bool v) =>
-      _setBool(_kAggressivePrewarm, v,
-          current: _aggressivePrewarm, apply: (n) => _aggressivePrewarm = n);
-
-  Future<void> setDirectTagOpen(bool v) => _setBool(_kDirectTagOpen, v,
-      current: _directTagOpen, apply: (n) => _directTagOpen = n);
+  Future<void> setAggressivePrewarm(bool v) => _setBool(
+    _kAggressivePrewarm,
+    v,
+    current: _aggressivePrewarm,
+    apply: (n) => _aggressivePrewarm = n,
+  );
 
   /// 设置黄果规则主域名（自动补全 https:// 并去掉结尾斜杠）。
   Future<void> setHuangguoDomain(String v) async {
@@ -203,7 +202,8 @@ class AppSettings extends ChangeNotifier {
     }
   }
 
-  Future<void> resetHuangguoDomain() => setHuangguoDomain(huangguoDefaultDomain);
+  Future<void> resetHuangguoDomain() =>
+      setHuangguoDomain(huangguoDefaultDomain);
 
   static String _normalizeHuangguoDomain(String raw) {
     var value = raw.trim();
@@ -225,28 +225,47 @@ class AppSettings extends ChangeNotifier {
     ).toString();
   }
 
-  Future<void> setQualityCap(int v) =>
-      _setInt(_kQualityCap, v, current: _qualityCap, apply: (n) => _qualityCap = n);
+  Future<void> setQualityCap(int v) => _setInt(
+    _kQualityCap,
+    v,
+    current: _qualityCap,
+    apply: (n) => _qualityCap = n,
+  );
 
-  Future<void> setShowSiteBackButton(bool v) =>
-      _setBool(_kShowSiteBackButton, v,
-          current: _showSiteBackButton, apply: (n) => _showSiteBackButton = n);
+  Future<void> setShowSiteBackButton(bool v) => _setBool(
+    _kShowSiteBackButton,
+    v,
+    current: _showSiteBackButton,
+    apply: (n) => _showSiteBackButton = n,
+  );
 
-  Future<void> setShowSearchBackButton(bool v) =>
-      _setBool(_kShowSearchBackButton, v,
-          current: _showSearchBackButton, apply: (n) => _showSearchBackButton = n);
+  Future<void> setShowSearchBackButton(bool v) => _setBool(
+    _kShowSearchBackButton,
+    v,
+    current: _showSearchBackButton,
+    apply: (n) => _showSearchBackButton = n,
+  );
 
-  Future<void> setShowFullscreenButton(bool v) =>
-      _setBool(_kShowFullscreenButton, v,
-          current: _showFullscreenButton, apply: (n) => _showFullscreenButton = n);
+  Future<void> setShowFullscreenButton(bool v) => _setBool(
+    _kShowFullscreenButton,
+    v,
+    current: _showFullscreenButton,
+    apply: (n) => _showFullscreenButton = n,
+  );
 
-  Future<void> setShowMuteButton(bool v) =>
-      _setBool(_kShowMuteButton, v,
-          current: _showMuteButton, apply: (n) => _showMuteButton = n);
+  Future<void> setShowMuteButton(bool v) => _setBool(
+    _kShowMuteButton,
+    v,
+    current: _showMuteButton,
+    apply: (n) => _showMuteButton = n,
+  );
 
-  Future<void> setShowFastForwardButton(bool v) =>
-      _setBool(_kShowFastForwardButton, v,
-          current: _showFastForwardButton, apply: (n) => _showFastForwardButton = n);
+  Future<void> setShowFastForwardButton(bool v) => _setBool(
+    _kShowFastForwardButton,
+    v,
+    current: _showFastForwardButton,
+    apply: (n) => _showFastForwardButton = n,
+  );
 
   Future<void> setSkipIntroMinSec(int v) =>
       _setSkipIntroInt(_kSkipIntroMinSec, v.clamp(5, 7200), (n) {
@@ -289,18 +308,18 @@ class AppSettings extends ChangeNotifier {
       });
 
   static String _tierAtKey(int index) => switch (index) {
-        0 => _kSkipTier1At,
-        1 => _kSkipTier2At,
-        2 => _kSkipTier3At,
-        _ => _kSkipTier4At,
-      };
+    0 => _kSkipTier1At,
+    1 => _kSkipTier2At,
+    2 => _kSkipTier3At,
+    _ => _kSkipTier4At,
+  };
 
   static String _tierSecKey(int index) => switch (index) {
-        0 => _kSkipTier1Sec,
-        1 => _kSkipTier2Sec,
-        2 => _kSkipTier3Sec,
-        _ => _kSkipTier4Sec,
-      };
+    0 => _kSkipTier1Sec,
+    1 => _kSkipTier2Sec,
+    2 => _kSkipTier3Sec,
+    _ => _kSkipTier4Sec,
+  };
 
   Future<void> _setSkipIntroInt(
     String key,
@@ -325,16 +344,16 @@ class AppSettings extends ChangeNotifier {
   }
 
   int _currentSkipIntro(String key) => switch (key) {
-        _kSkipIntroMinSec => _skipIntroMinSec,
-        _kSkipTier1At => _skipTier1At,
-        _kSkipTier2At => _skipTier2At,
-        _kSkipTier3At => _skipTier3At,
-        _kSkipTier4At => _skipTier4At,
-        _kSkipTier1Sec => _skipTier1Sec,
-        _kSkipTier2Sec => _skipTier2Sec,
-        _kSkipTier3Sec => _skipTier3Sec,
-        _ => _skipTier4Sec,
-      };
+    _kSkipIntroMinSec => _skipIntroMinSec,
+    _kSkipTier1At => _skipTier1At,
+    _kSkipTier2At => _skipTier2At,
+    _kSkipTier3At => _skipTier3At,
+    _kSkipTier4At => _skipTier4At,
+    _kSkipTier1Sec => _skipTier1Sec,
+    _kSkipTier2Sec => _skipTier2Sec,
+    _kSkipTier3Sec => _skipTier3Sec,
+    _ => _skipTier4Sec,
+  };
 
   Future<void> _setBool(
     String key,

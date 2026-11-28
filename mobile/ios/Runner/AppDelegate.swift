@@ -701,11 +701,11 @@ private final class StripchatLivePlatformView: NSObject,
     guard !videoRevealed, let loadingStartedAt else { return }
     let elapsed = max(0, Int(Date().timeIntervalSince(loadingStartedAt)))
 
-    // 连接计时走到 5 秒仍未出画：不再等待提示，通知 Flutter 自动切下一个
+    // 连接计时走到 6 秒仍未出画：不再等待提示，通知 Flutter 自动切下一个
     // 直播间（与跳过按钮同一 'skip' 通道；只发一次，若 Dart 已切页，本
     // 平台视图随之销毁）。offline/私密/群组仍由 installVideoFocus 即时判
     // 出并走 onLiveFailed。
-    if elapsed >= 5 && !skipNotified {
+    if elapsed >= 6 && !skipNotified {
       skipNotified = true
       StripchatLivePlatformView.controlChannel?.invokeMethod("skip", arguments: nil)
     }

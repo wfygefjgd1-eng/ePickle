@@ -2215,8 +2215,9 @@ class _SearchFeedScreenState extends State<SearchFeedScreen>
         defaultTargetPlatform != TargetPlatform.iOS ||
         context.select<AppSettings, bool>((s) => s.showMuteButton);
     final showFFButton =
-        defaultTargetPlatform != TargetPlatform.iOS ||
-        context.select<AppSettings, bool>((s) => s.showFastForwardButton);
+        widget.site?.kind != SiteKind.live &&
+        (defaultTargetPlatform != TargetPlatform.iOS ||
+            context.select<AppSettings, bool>((s) => s.showFastForwardButton));
 
     final chrome = context.read<PlayerChrome>();
     return PopScope(
@@ -2462,23 +2463,24 @@ class _SearchFeedScreenState extends State<SearchFeedScreen>
                         ),
                       ),
                     // 设置按钮
-                    Positioned(
-                      left: 16,
-                      top: 16,
-                      child: SafeArea(
-                        child: GestureDetector(
-                          onTap: _openPlayerSettings,
-                          child: Icon(
-                            Icons.settings,
-                            color: Colors.white.withValues(alpha: 0.5),
-                            size: 28,
-                            shadows: const [
-                              Shadow(color: Colors.black45, blurRadius: 4),
-                            ],
+                    if (widget.site?.kind != SiteKind.live)
+                      Positioned(
+                        left: 16,
+                        top: 16,
+                        child: SafeArea(
+                          child: GestureDetector(
+                            onTap: _openPlayerSettings,
+                            child: Icon(
+                              Icons.settings,
+                              color: Colors.white.withValues(alpha: 0.5),
+                              size: 28,
+                              shadows: const [
+                                Shadow(color: Colors.black45, blurRadius: 4),
+                              ],
+                            ),
                           ),
                         ),
                       ),
-                    ),
                     // 进度条
                     Positioned(
                       left: 0,
@@ -2596,19 +2598,20 @@ class _SearchFeedScreenState extends State<SearchFeedScreen>
                       ),
                     ),
                   // 竖屏：设置按钮（半透明，无背景；与标题同行）
-                  Positioned(
-                    right: 10,
-                    top: 8,
-                    child: SafeArea(
-                      child: _MinimalButton(
-                        storageKey: 'search_settings_button_normal',
-                        defaultOffset: const Offset(10, 52),
-                        icon: Icons.settings,
-                        iconAlpha: 0.18,
-                        onTap: _openPlayerSettings,
+                  if (widget.site?.kind != SiteKind.live)
+                    Positioned(
+                      right: 10,
+                      top: 8,
+                      child: SafeArea(
+                        child: _MinimalButton(
+                          storageKey: 'search_settings_button_normal',
+                          defaultOffset: const Offset(10, 52),
+                          icon: Icons.settings,
+                          iconAlpha: 0.18,
+                          onTap: _openPlayerSettings,
+                        ),
                       ),
                     ),
-                  ),
                   Positioned(
                     right: 10,
                     top: 96,

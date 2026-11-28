@@ -322,7 +322,8 @@ class VideoFeedScreenState extends State<VideoFeedScreen>
     // Dart（onLiveFailed），由 Flutter 渲染重试/跳过按钮。
     StripchatLiveView.setFailureHandler(this, _onNativeLiveFailed);
     _muted = context.read<AppSettings>().muted;
-    final genericVideoSite = widget.site != null &&
+    final genericVideoSite =
+        widget.site != null &&
         SourceCatalog.usesRandomizedGenericFeed(widget.site!);
     final hasInitialItems = widget.initialItems.isNotEmpty;
     // 首页预热会为随机页站点暂存一个"计划页"快照（页码由预热随机选好，
@@ -332,7 +333,8 @@ class VideoFeedScreenState extends State<VideoFeedScreen>
     final stagedSnap = hasInitialItems || !genericVideoSite
         ? null
         : FeedListCache.take(_cacheKey);
-    final stagedUsable = stagedSnap != null &&
+    final stagedUsable =
+        stagedSnap != null &&
         stagedSnap.items.isNotEmpty &&
         stagedSnap.sourcePage != null;
     if (genericVideoSite && !stagedUsable) {
@@ -352,8 +354,8 @@ class VideoFeedScreenState extends State<VideoFeedScreen>
     final snap = hasInitialItems
         ? null
         : (stagedUsable
-            ? stagedSnap
-            : (genericVideoSite ? null : FeedListCache.take(_cacheKey)));
+              ? stagedSnap
+              : (genericVideoSite ? null : FeedListCache.take(_cacheKey)));
     if (!hasInitialItems && snap != null && snap.items.isNotEmpty) {
       _items.addAll(snap.items);
       _seen.addAll(snap.seen);
@@ -466,9 +468,7 @@ class VideoFeedScreenState extends State<VideoFeedScreen>
       thumb: detail?.thumb ?? item.thumb,
     );
     // History persistence must never interrupt playback startup.
-    unawaited(
-      context.read<WatchHistory>().record(watched).catchError((_) {}),
-    );
+    unawaited(context.read<WatchHistory>().record(watched).catchError((_) {}));
   }
 
   void _syncAutoRotateListening() {
@@ -494,12 +494,15 @@ class VideoFeedScreenState extends State<VideoFeedScreen>
       case AutoRotateAction.switchSide:
         _autoRotate?.confirmAction(action, side: side);
         // ignore: unawaited_futures
-        chrome.enterFullscreen(preferredOrientation: side).then((_) {
-          if (mounted) {
-            setState(() {});
-            _schedulePageResync();
-          }
-        }).catchError((_) {});
+        chrome
+            .enterFullscreen(preferredOrientation: side)
+            .then((_) {
+              if (mounted) {
+                setState(() {});
+                _schedulePageResync();
+              }
+            })
+            .catchError((_) {});
       case AutoRotateAction.exitLandscape:
         if (!chrome.immersive) {
           _autoRotate?.confirmAction(action);
@@ -507,12 +510,15 @@ class VideoFeedScreenState extends State<VideoFeedScreen>
         }
         _autoRotate?.confirmAction(action);
         // ignore: unawaited_futures
-        chrome.exitFullscreen().then((_) {
-          if (mounted) {
-            setState(() {});
-            _schedulePageResync();
-          }
-        }).catchError((_) {});
+        chrome
+            .exitFullscreen()
+            .then((_) {
+              if (mounted) {
+                setState(() {});
+                _schedulePageResync();
+              }
+            })
+            .catchError((_) {});
     }
   }
 
@@ -921,11 +927,11 @@ class VideoFeedScreenState extends State<VideoFeedScreen>
     if (widget.site?.id == 'huangguo' && widget.site != null) {
       final requestedPage = _genericPage;
       final list = await context.read<HuangGuoApi>().fetchFeed(
-            tagId: widget.tagId ?? 'duanju',
-            page: requestedPage,
-            exclude: _seen,
-            limit: limit,
-          );
+        tagId: widget.tagId ?? 'duanju',
+        page: requestedPage,
+        exclude: _seen,
+        limit: limit,
+      );
       if (requestedPage == _genericPage) {
         // Advance on every successful fetch — an all-duplicate page (every
         // item filtered out by exclude) must still move the counter forward,
@@ -974,36 +980,36 @@ class VideoFeedScreenState extends State<VideoFeedScreen>
     switch (widget.kind) {
       case VideoFeedKind.asian:
         return context.read<PhubApi>().fetchAsian(
-              exclude: _seen,
-              limit: limit,
-              maxUrls: maxUrls,
-            );
+          exclude: _seen,
+          limit: limit,
+          maxUrls: maxUrls,
+        );
       case VideoFeedKind.hot:
         if (widget.tagId == 'new') {
           // "新" tab: newest uploads (o=cm), not the same trending feed as 热.
           return context.read<PhubApi>().fetchNewest(
-                exclude: _seen,
-                limit: limit,
-                maxUrls: maxUrls,
-              );
+            exclude: _seen,
+            limit: limit,
+            maxUrls: maxUrls,
+          );
         }
         return context.read<PhubApi>().fetchRecommend(
-              exclude: _seen,
-              limit: limit,
-              maxUrls: maxUrls,
-            );
+          exclude: _seen,
+          limit: limit,
+          maxUrls: maxUrls,
+        );
       case VideoFeedKind.x:
         return context.read<XvideosApi>().fetchFeed(
-              exclude: _seen,
-              limit: limit,
-              maxUrls: maxUrls,
-            );
+          exclude: _seen,
+          limit: limit,
+          maxUrls: maxUrls,
+        );
       case VideoFeedKind.zhong:
         return context.read<MitaoApi>().fetchZhong(
-              exclude: _seen,
-              limit: limit,
-              maxPages: maxUrls,
-            );
+          exclude: _seen,
+          limit: limit,
+          maxPages: maxUrls,
+        );
     }
   }
 
@@ -1036,9 +1042,10 @@ class VideoFeedScreenState extends State<VideoFeedScreen>
           break;
         }
       }
-      return context
-          .read<GenericSiteApi>()
-          .getVideoDetail(hostSite ?? widget.site!, url);
+      return context.read<GenericSiteApi>().getVideoDetail(
+        hostSite ?? widget.site!,
+        url,
+      );
     }
     if (widget.kind == VideoFeedKind.x) {
       return context.read<XvideosApi>().getVideoDetail(url);
@@ -1092,7 +1099,10 @@ class VideoFeedScreenState extends State<VideoFeedScreen>
       // PH / X titles are English — batch translate after list load.
       // 裁剪会把索引整体左移:按"新增条数从尾部反推"才能对准本批新条目,
       // 用裁剪前的旧长度会空跑甚至翻不出本批标题。
-      final translateStart = (_items.length - addedCount).clamp(0, _items.length);
+      final translateStart = (_items.length - addedCount).clamp(
+        0,
+        _items.length,
+      );
       if (widget.kind != VideoFeedKind.zhong &&
           widget.site?.kind != SiteKind.live &&
           _items.length > translateStart) {
@@ -1113,10 +1123,7 @@ class VideoFeedScreenState extends State<VideoFeedScreen>
           _browserLiveUrl == null) {
         _playIndex(_currentIndex.clamp(0, _items.length - 1));
       }
-      if (isCold &&
-          _items.length < 20 &&
-          _emptyColdRetries < 3 &&
-          _canRun) {
+      if (isCold && _items.length < 20 && _emptyColdRetries < 3 && _canRun) {
         _loadMoreTimer?.cancel();
         _loadMoreTimer = Timer(const Duration(seconds: 1), () {
           if (_canRun) _loadMore();
@@ -1174,10 +1181,7 @@ class VideoFeedScreenState extends State<VideoFeedScreen>
       return;
     }
     final next = (fromIndex + 1) % _items.length;
-    PlaybackHelpers.toast(
-      context,
-      message ?? '当前频道无信号，正在切换下一个。',
-    );
+    PlaybackHelpers.toast(context, message ?? '当前频道无信号，正在切换下一个。');
     _retryTimer?.cancel();
     final epoch = _itemsEpoch;
     _retryTimer = Timer(const Duration(milliseconds: 700), () {
@@ -1233,16 +1237,18 @@ class VideoFeedScreenState extends State<VideoFeedScreen>
       _detailCache[index] = prewarmed;
       return Future.value(prewarmed);
     }
-    final future = _fetchDetail(url).then((d) {
-      _inflightDetails.remove(index);
-      if (mounted && index < _items.length && _items[index].url == url) {
-        _detailCache[index] = d;
-      }
-      return d;
-    }).catchError((Object e) {
-      _inflightDetails.remove(index);
-      throw e;
-    });
+    final future = _fetchDetail(url)
+        .then((d) {
+          _inflightDetails.remove(index);
+          if (mounted && index < _items.length && _items[index].url == url) {
+            _detailCache[index] = d;
+          }
+          return d;
+        })
+        .catchError((Object e) {
+          _inflightDetails.remove(index);
+          throw e;
+        });
     _inflightDetails[index] = future;
     return future;
   }
@@ -1263,8 +1269,9 @@ class VideoFeedScreenState extends State<VideoFeedScreen>
     if (widget.site?.kind == SiteKind.live) return detail;
     if (!_browserOnlyRetried.add(item.url)) return detail;
     try {
-      final fresh =
-          await _fetchDetail(item.url).timeout(const Duration(seconds: 5));
+      final fresh = await _fetchDetail(
+        item.url,
+      ).timeout(const Duration(seconds: 5));
       if (fresh.streams.isNotEmpty &&
           !fresh.countryBlocked &&
           !fresh.unavailable) {
@@ -1337,8 +1344,8 @@ class VideoFeedScreenState extends State<VideoFeedScreen>
         if (detail == null) return;
         if (detail.countryBlocked || detail.unavailable) return;
         final cap = _effectiveQualityCap;
-        final stream = PlaybackHelpers.pickStream(detail, cap) ??
-            detail.bestStream;
+        final stream =
+            PlaybackHelpers.pickStream(detail, cap) ?? detail.bestStream;
         if (stream == null) return;
         if (slot.index == index &&
             slot.controller != null &&
@@ -1431,15 +1438,17 @@ class VideoFeedScreenState extends State<VideoFeedScreen>
     final seq = ++_loadSeq;
     final item = _items[index];
     // 归一化续播点：Duration.zero 等价于"从头播"，按无续播处理。
-    final resume =
-        (resumeFrom != null && resumeFrom > Duration.zero) ? resumeFrom : null;
+    final resume = (resumeFrom != null && resumeFrom > Duration.zero)
+        ? resumeFrom
+        : null;
 
     if (widget.site?.isStripchat == true) {
       _disposePreload();
       await _disposeController();
       if (seq != _loadSeq || !_canRun || !mounted) return;
       final sourceUri = Uri.tryParse(item.url);
-      final roomSegments = sourceUri?.pathSegments
+      final roomSegments =
+          sourceUri?.pathSegments
               .where((segment) => segment.trim().isNotEmpty)
               .toList() ??
           const <String>[];
@@ -1459,8 +1468,7 @@ class VideoFeedScreenState extends State<VideoFeedScreen>
         item: item,
         // Build the in-app-browser room page on the site's fastest mirror so
         // the WebRTC room loads via the same fast route as its card.
-        pageUrl:
-            '${MirrorRanker.instance.preferredBase(widget.site!)}/$room',
+        pageUrl: '${MirrorRanker.instance.preferredBase(widget.site!)}/$room',
         title: item.title,
         live: true,
         stripchat: true,
@@ -1491,9 +1499,7 @@ class VideoFeedScreenState extends State<VideoFeedScreen>
       for (var i = 0; i < _preloadSlots.length; i++) {
         final s = _preloadSlots[i];
         final c = s.controller;
-        if (s.index == index &&
-            c != null &&
-            c.value.isInitialized) {
+        if (s.index == index && c != null && c.value.isInitialized) {
           preloaded = c;
           preloadDetail = _detailCache[index];
           preloadStream = s.stream;
@@ -1625,8 +1631,7 @@ class VideoFeedScreenState extends State<VideoFeedScreen>
       // slot 0 so the buffered controller survives the reshuffle; then re-run
       // the preload wave (details parallel, media sequential) for the window
       // after the new current index.
-      if (_preloadSlots.isNotEmpty &&
-          _preloadSlots.first.index != index + 1) {
+      if (_preloadSlots.isNotEmpty && _preloadSlots.first.index != index + 1) {
         for (var i = 1; i < _preloadSlots.length; i++) {
           if (_preloadSlots[i].index == index + 1) {
             _promoteSlot(_preloadSlots[i]);
@@ -1758,7 +1763,10 @@ class VideoFeedScreenState extends State<VideoFeedScreen>
     // →解码器初始化"链已在首页空闲时完成），直接收编跳过 initialize；条目
     // 或流不匹配则 take() 返回 null，走原有冷启动路径，互不影响。
     if (candidates.isNotEmpty) {
-      final adopted = MediaPrewarm.instance.take(item.url, candidates.first.url);
+      final adopted = MediaPrewarm.instance.take(
+        item.url,
+        candidates.first.url,
+      );
       if (adopted != null) {
         if (adopted.value.isInitialized) {
           player = adopted;
@@ -1774,14 +1782,20 @@ class VideoFeedScreenState extends State<VideoFeedScreen>
     // （22s / 3 候选），只在更大预算下仍失败才降级 WebView。
     final nativeRetryBoost = _webviewFallbackStreak >= 1;
     final playerDeadline = DateTime.now().add(
-      nativeRetryBoost ? const Duration(seconds: 22) : const Duration(seconds: 14),
+      nativeRetryBoost
+          ? const Duration(seconds: 22)
+          : const Duration(seconds: 14),
     );
     final maxCandidates = nativeRetryBoost ? 3 : 2;
     // Try at most the top-2 candidates. The first is preferred (sorted by
     // quality); the second is a safety net for either (a) the first stream
     // returned a preview/teaser clip, or (b) init transiently failed. Going
     // beyond 2 wastes up to 8s per attempt before the user gives up.
-    for (var i = 0; i < candidates.length && i < maxCandidates && player == null; i++) {
+    for (
+      var i = 0;
+      i < candidates.length && i < maxCandidates && player == null;
+      i++
+    ) {
       final c = candidates[i];
       if (seq != _loadSeq || !_canRun) {
         return;
@@ -1795,10 +1809,10 @@ class VideoFeedScreenState extends State<VideoFeedScreen>
           break;
         }
         await next.initialize().timeout(
-              remaining < const Duration(seconds: 8)
-                  ? remaining
-                  : const Duration(seconds: 8),
-            );
+          remaining < const Duration(seconds: 8)
+              ? remaining
+              : const Duration(seconds: 8),
+        );
         _initializingControllers.remove(next);
         if (PlaybackHelpers.isLikelyPreview(
           next,
@@ -1989,7 +2003,8 @@ class VideoFeedScreenState extends State<VideoFeedScreen>
     _livePaused = false;
     // Both providers can restore a promotional/full-site shell after an iOS
     // background round-trip. Keep their WebViews in controlled player mode.
-    final focusLive = live &&
+    final focusLive =
+        live &&
         (widget.site?.isChaturbate == true || widget.site?.isStripchat == true);
     _browserIsStripchat = focusLive;
     _titleText = title;
@@ -2041,7 +2056,7 @@ class VideoFeedScreenState extends State<VideoFeedScreen>
     });
   }
 
-  /// 直播自动切下一个直播间（原生跳过按钮 / 连接超时 5 秒 / 失败信号共用）：
+  /// 直播自动切下一个直播间（原生跳过按钮 / 连接超时 6 秒 / 失败信号共用）：
   /// 动画滑到下一页，让真实的 _onPageChanged 触发与手动往下滑完全一致的
   /// 清理链路——旧 WebView 平台视图随房间 URL 换 key 销毁、预载槽与冻结
   /// 控制器回收、看门狗重置，内存不残留。末页回绕时 PageView 无法向后
@@ -2066,13 +2081,15 @@ class VideoFeedScreenState extends State<VideoFeedScreen>
       done = _playIndex(0);
       _schedulePageResync();
     }
-    unawaited(done.catchError((_) {}).whenComplete(() {
-      _autoAdvancingLive = false;
-    }));
+    unawaited(
+      done.catchError((_) {}).whenComplete(() {
+        _autoAdvancingLive = false;
+      }),
+    );
   }
 
   /// 原生浮层"跳过"按钮 / 连接超时 / 失败信号共用：直接切下一条，不计
-  /// 失败次数、不设上限（自动切换的节奏由原生侧保证：连接计时 ≥5 秒才
+  /// 失败次数、不设上限（自动切换的节奏由原生侧保证：连接计时 ≥6 秒才
   /// 触发，失败信号来自逐房间探测）。
   void _onNativeLiveSkip() {
     if (!mounted || !_canRun || _browserLiveUrl == null) return;
@@ -2235,8 +2252,9 @@ class VideoFeedScreenState extends State<VideoFeedScreen>
         }
       }
       final ranges = ctrl.value.buffered;
-      final bufMs =
-          ranges.isEmpty ? 0.0 : ranges.last.end.inMilliseconds.toDouble();
+      final bufMs = ranges.isEmpty
+          ? 0.0
+          : ranges.last.end.inMilliseconds.toDouble();
       if (trusted != null) {
         final posMs = trusted.inMilliseconds.toDouble();
         if (_lastTickMs > 0) {
@@ -2360,7 +2378,8 @@ class VideoFeedScreenState extends State<VideoFeedScreen>
   /// Batch-translate newly loaded English titles; prioritize near current index.
   Future<void> _translateItemsRange(int start) async {
     if (start < 0 || start >= _items.length) return;
-    if (widget.kind == VideoFeedKind.zhong || widget.site?.kind == SiteKind.live) {
+    if (widget.kind == VideoFeedKind.zhong ||
+        widget.site?.kind == SiteKind.live) {
       return;
     }
     try {
@@ -2376,8 +2395,8 @@ class VideoFeedScreenState extends State<VideoFeedScreen>
       });
       final orderedTitles = [for (final i in order) titles[i]];
       final zhOrdered = await context.read<Translator>().batchEnToZh(
-            orderedTitles,
-          );
+        orderedTitles,
+      );
       if (!mounted) return;
       final zh = List<String>.filled(titles.length, '');
       for (var k = 0; k < order.length; k++) {
@@ -2423,8 +2442,10 @@ class VideoFeedScreenState extends State<VideoFeedScreen>
     final t = total;
     if (t == null) return;
     if (t.inMilliseconds > 0) {
-      _sliderValue.value =
-          (target.inMilliseconds / t.inMilliseconds).clamp(0.0, 1.0);
+      _sliderValue.value = (target.inMilliseconds / t.inMilliseconds).clamp(
+        0.0,
+        1.0,
+      );
     }
     _currentTime.value = PlaybackHelpers.fmtDuration(target);
   }
@@ -2501,10 +2522,7 @@ class VideoFeedScreenState extends State<VideoFeedScreen>
     // used to paint progress right after a seek: iOS reports an unknown time
     // (≈0) until the seeked-to segment is decoded, so the bar used to snap back
     // to 0:00 — and the progress timer's next readable tick releases the pin.
-    _pinPlayhead(
-      Duration(milliseconds: posMs),
-      Duration(milliseconds: durMs),
-    );
+    _pinPlayhead(Duration(milliseconds: posMs), Duration(milliseconds: durMs));
     try {
       // Timeout a hanging seek so _seeking can never wedge the progress bar.
       await c
@@ -2534,7 +2552,8 @@ class VideoFeedScreenState extends State<VideoFeedScreen>
     final duration = c.value.duration;
     // 快进基准必须是可信播放头：seek 换段期间平台会报 ~0，用它算 +45s 会把
     // 正在中段看的视频原地拉回开头附近。
-    final currentPos = PlaybackHelpers.playhead(
+    final currentPos =
+        PlaybackHelpers.playhead(
           c.value.position,
           duration: duration,
           lastGood: _lastGoodPos,
@@ -2563,20 +2582,22 @@ class VideoFeedScreenState extends State<VideoFeedScreen>
 
   Future<void> _maybeAutoLowerQuality() async {
     if (!mounted || _stallLowering || _stallLoweredForItem) return;
-    final enabled = _settings?.autoLowerOnStall ??
+    final enabled =
+        _settings?.autoLowerOnStall ??
         context.read<AppSettings>().autoLowerOnStall;
     if (!enabled) return;
     final detail = _currentDetail;
     if (detail == null || detail.streams.length < 2) return;
-    final heights =
-        detail.streams.map((s) => s.height).where((h) => h > 0).toSet();
+    final heights = detail.streams
+        .map((s) => s.height)
+        .where((h) => h > 0)
+        .toSet();
     if (heights.length < 2) return; // single fake stream (e.g. 中源) — skip
     final curH = _currentStreamHeight;
     if (curH <= 0) return;
-    final lower = detail.streams
-        .where((s) => s.height > 0 && s.height < curH)
-        .toList()
-      ..sort((a, b) => b.height.compareTo(a.height));
+    final lower =
+        detail.streams.where((s) => s.height > 0 && s.height < curH).toList()
+          ..sort((a, b) => b.height.compareTo(a.height));
     if (lower.isEmpty) return;
 
     final target = lower.first;
@@ -2693,13 +2714,16 @@ class VideoFeedScreenState extends State<VideoFeedScreen>
         }
         if (immersive) {
           // ignore: unawaited_futures
-          chrome.exitFullscreen().then((_) {
-            _autoRotate?.syncLandscapeMode(false, fromUser: true);
-            if (mounted) {
-              setState(() {});
-              _schedulePageResync();
-            }
-          }).catchError((_) {});
+          chrome
+              .exitFullscreen()
+              .then((_) {
+                _autoRotate?.syncLandscapeMode(false, fromUser: true);
+                if (mounted) {
+                  setState(() {});
+                  _schedulePageResync();
+                }
+              })
+              .catchError((_) {});
           return;
         }
         // ignore: unawaited_futures
@@ -2724,12 +2748,15 @@ class VideoFeedScreenState extends State<VideoFeedScreen>
                 unawaited(c.play().catchError((_) {}));
               }
             },
-            onLongPressStart: (_) =>
-                unawaited(_controller?.setPlaybackSpeed(3.0).catchError((_) {})),
-            onLongPressEnd: (_) =>
-                unawaited(_controller?.setPlaybackSpeed(1.0).catchError((_) {})),
-            onLongPressCancel: () =>
-                unawaited(_controller?.setPlaybackSpeed(1.0).catchError((_) {})),
+            onLongPressStart: (_) => unawaited(
+              _controller?.setPlaybackSpeed(3.0).catchError((_) {}),
+            ),
+            onLongPressEnd: (_) => unawaited(
+              _controller?.setPlaybackSpeed(1.0).catchError((_) {}),
+            ),
+            onLongPressCancel: () => unawaited(
+              _controller?.setPlaybackSpeed(1.0).catchError((_) {}),
+            ),
             child: VideoPlayerPage(
               items: _items,
               currentIndex: _currentIndex,
@@ -2745,6 +2772,7 @@ class VideoFeedScreenState extends State<VideoFeedScreen>
               speedLabel: _speedLabel,
               browserLiveUrl: _browserLiveUrl,
               browserIsStripchat: _browserIsStripchat,
+              isLive: widget.site?.kind == SiteKind.live,
               livePaused: _livePaused,
               onPageChanged: _onPageChanged,
               onMute: _toggleMute,

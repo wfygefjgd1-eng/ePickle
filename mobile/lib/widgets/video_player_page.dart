@@ -31,6 +31,7 @@ class VideoPlayerPage extends StatefulWidget {
     required this.speedLabel,
     this.browserLiveUrl,
     this.browserIsStripchat = false,
+    this.isLive = false,
     required this.livePaused,
     required this.onPageChanged,
     required this.onMute,
@@ -58,6 +59,7 @@ class VideoPlayerPage extends StatefulWidget {
   final ValueNotifier<String> speedLabel;
   final String? browserLiveUrl;
   final bool browserIsStripchat;
+  final bool isLive;
   final bool livePaused;
 
   final ValueChanged<int> onPageChanged;
@@ -397,8 +399,9 @@ class _VideoPlayerPageState extends State<VideoPlayerPage> {
         defaultTargetPlatform != TargetPlatform.iOS ||
         context.select<AppSettings, bool>((s) => s.showMuteButton);
     final showFFButton =
-        defaultTargetPlatform != TargetPlatform.iOS ||
-        context.select<AppSettings, bool>((s) => s.showFastForwardButton);
+        !widget.isLive &&
+        (defaultTargetPlatform != TargetPlatform.iOS ||
+            context.select<AppSettings, bool>((s) => s.showFastForwardButton));
     return Stack(
       fit: StackFit.expand,
       children: [
@@ -455,23 +458,24 @@ class _VideoPlayerPageState extends State<VideoPlayerPage> {
                 ),
               ),
             // 设置按钮
-            Positioned(
-              left: 16,
-              top: 16,
-              child: SafeArea(
-                child: GestureDetector(
-                  onTap: widget.onOpenSettings,
-                  child: Icon(
-                    Icons.settings,
-                    color: Colors.white.withValues(alpha: 0.5),
-                    size: 28,
-                    shadows: const [
-                      Shadow(color: Colors.black45, blurRadius: 4),
-                    ],
+            if (!widget.isLive)
+              Positioned(
+                left: 16,
+                top: 16,
+                child: SafeArea(
+                  child: GestureDetector(
+                    onTap: widget.onOpenSettings,
+                    child: Icon(
+                      Icons.settings,
+                      color: Colors.white.withValues(alpha: 0.5),
+                      size: 28,
+                      shadows: const [
+                        Shadow(color: Colors.black45, blurRadius: 4),
+                      ],
+                    ),
                   ),
                 ),
               ),
-            ),
             // 横屏：快进 45 秒按钮（左下角，图标 3 倍）
             if (showFFButton)
               Positioned(
@@ -511,19 +515,20 @@ class _VideoPlayerPageState extends State<VideoPlayerPage> {
         ] else ...[
           _buildTopBar(showFullscreenButton: showFullscreenButton),
           // 竖屏：设置按钮（上移到标题行，半透明，无背景）
-          Positioned(
-            right: 10,
-            top: 8,
-            child: SafeArea(
-              child: _MinimalButton(
-                storageKey: 'settings_button_normal',
-                defaultOffset: const Offset(10, 8),
-                anchorRight: true,
-                icon: Icons.settings,
-                onTap: widget.onOpenSettings,
+          if (!widget.isLive)
+            Positioned(
+              right: 10,
+              top: 8,
+              child: SafeArea(
+                child: _MinimalButton(
+                  storageKey: 'settings_button_normal',
+                  defaultOffset: const Offset(10, 8),
+                  anchorRight: true,
+                  icon: Icons.settings,
+                  onTap: widget.onOpenSettings,
+                ),
               ),
             ),
-          ),
           // 竖屏：全屏按钮（上移到标题行，半透明，无背景）
           Positioned(
             right: 50,

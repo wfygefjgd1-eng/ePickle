@@ -2482,31 +2482,32 @@ class _SearchFeedScreenState extends State<SearchFeedScreen>
                         ),
                       ),
                     // 进度条
-                    Positioned(
-                      left: 0,
-                      right: 0,
-                      bottom: 0,
-                      child: SafeArea(
-                        // 进度条每 200ms 重画一次（ValueNotifier 驱动），
-                        // RepaintBoundary 把变更限制在独立图层，避免整页
-                        // 视频画面跟随重合成。
-                        child: RepaintBoundary(
-                          child: FeedProgressBar(
-                            slider: _slider,
-                            curTime: _curTime,
-                            totalTime: _totalTime,
-                            onChanged: _onSeekPreview,
-                            onChangeStart: (_) {
-                              _seeking = true;
-                            },
-                            onChangeEnd: (v) {
-                              // ignore: unawaited_futures
-                              _onSeekCommit(v);
-                            },
+                    if (widget.site?.kind != SiteKind.live)
+                      Positioned(
+                        left: 0,
+                        right: 0,
+                        bottom: 0,
+                        child: SafeArea(
+                          // 进度条每 200ms 重画一次（ValueNotifier 驱动），
+                          // RepaintBoundary 把变更限制在独立图层，避免整页
+                          // 视频画面跟随重合成。
+                          child: RepaintBoundary(
+                            child: FeedProgressBar(
+                              slider: _slider,
+                              curTime: _curTime,
+                              totalTime: _totalTime,
+                              onChanged: _onSeekPreview,
+                              onChangeStart: (_) {
+                                _seeking = true;
+                              },
+                              onChangeEnd: (v) {
+                                // ignore: unawaited_futures
+                                _onSeekCommit(v);
+                              },
+                            ),
                           ),
                         ),
                       ),
-                    ),
                   ],
                 ] else ...[
                   Positioned(
@@ -2666,29 +2667,30 @@ class _SearchFeedScreenState extends State<SearchFeedScreen>
                           : const SizedBox.shrink(),
                     ),
                   ),
-                  Positioned(
-                    left: 0,
-                    right: 0,
-                    bottom: 0,
-                    // 同上：独立重绘图层。
-                    child: SafeArea(
-                      child: RepaintBoundary(
-                        child: FeedProgressBar(
-                          slider: _slider,
-                          curTime: _curTime,
-                          totalTime: _totalTime,
-                          onChanged: _onSeekPreview,
-                          onChangeStart: (_) {
-                            _seeking = true;
-                          },
-                          onChangeEnd: (v) {
-                            // ignore: unawaited_futures
-                            _onSeekCommit(v);
-                          },
+                  if (widget.site?.kind != SiteKind.live)
+                    Positioned(
+                      left: 0,
+                      right: 0,
+                      bottom: 0,
+                      // 同上：独立重绘图层。
+                      child: SafeArea(
+                        child: RepaintBoundary(
+                          child: FeedProgressBar(
+                            slider: _slider,
+                            curTime: _curTime,
+                            totalTime: _totalTime,
+                            onChanged: _onSeekPreview,
+                            onChangeStart: (_) {
+                              _seeking = true;
+                            },
+                            onChangeEnd: (v) {
+                              // ignore: unawaited_futures
+                              _onSeekCommit(v);
+                            },
+                          ),
                         ),
                       ),
                     ),
-                  ),
                   // 长按 3 倍速提示（左上角，淡）
                   if (_speedBoostActive)
                     Positioned(

@@ -494,23 +494,24 @@ class _VideoPlayerPageState extends State<VideoPlayerPage> {
                 ),
               ),
             // 进度条
-            Positioned(
-              left: 0,
-              right: 0,
-              bottom: 0,
-              child: SafeArea(
-                child: RepaintBoundary(
-                  child: FeedProgressBar(
-                    slider: widget.sliderValue,
-                    curTime: widget.currentTime,
-                    totalTime: widget.totalTime,
-                    onChanged: widget.onSeekPreview,
-                    onChangeStart: (_) => widget.onSeekStart(),
-                    onChangeEnd: widget.onSeekEnd,
+            if (!widget.isLive)
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: 0,
+                child: SafeArea(
+                  child: RepaintBoundary(
+                    child: FeedProgressBar(
+                      slider: widget.sliderValue,
+                      curTime: widget.currentTime,
+                      totalTime: widget.totalTime,
+                      onChanged: widget.onSeekPreview,
+                      onChangeStart: (_) => widget.onSeekStart(),
+                      onChangeEnd: widget.onSeekEnd,
+                    ),
                   ),
                 ),
               ),
-            ),
           ],
         ] else ...[
           _buildTopBar(showFullscreenButton: showFullscreenButton),
@@ -586,23 +587,24 @@ class _VideoPlayerPageState extends State<VideoPlayerPage> {
                   : const SizedBox.shrink(),
             ),
           ),
-          Positioned(
-            left: 0,
-            right: 0,
-            bottom: 0,
-            child: SafeArea(
-              child: RepaintBoundary(
-                child: FeedProgressBar(
-                  slider: widget.sliderValue,
-                  curTime: widget.currentTime,
-                  totalTime: widget.totalTime,
-                  onChanged: widget.onSeekPreview,
-                  onChangeStart: (_) => widget.onSeekStart(),
-                  onChangeEnd: widget.onSeekEnd,
+          if (!widget.isLive)
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              child: SafeArea(
+                child: RepaintBoundary(
+                  child: FeedProgressBar(
+                    slider: widget.sliderValue,
+                    curTime: widget.currentTime,
+                    totalTime: widget.totalTime,
+                    onChanged: widget.onSeekPreview,
+                    onChangeStart: (_) => widget.onSeekStart(),
+                    onChangeEnd: widget.onSeekEnd,
+                  ),
                 ),
               ),
             ),
-          ),
         ],
       ],
     );

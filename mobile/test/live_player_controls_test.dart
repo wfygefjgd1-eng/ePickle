@@ -1,6 +1,7 @@
 import 'package:epickle/services/app_settings.dart';
 import 'package:epickle/widgets/forward_45_icon.dart';
 import 'package:epickle/widgets/video_player_page.dart';
+import 'package:epickle/utils/playback_helpers.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
@@ -63,6 +64,10 @@ void main() {
         );
         expect(
           find.byType(Forward45Icon),
+          live ? findsNothing : findsOneWidget,
+        );
+        expect(
+          find.byType(FeedProgressBar),
           live ? findsNothing : findsOneWidget,
         );
         await tester.pumpWidget(const SizedBox.shrink());

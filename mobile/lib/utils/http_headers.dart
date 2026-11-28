@@ -108,6 +108,13 @@ class AppHttpHeaders {
       siteOrigin = 'https://jable.tv';
     } else if (u.contains('missav')) {
       siteOrigin = 'https://missav.ai';
+    } else if (u.contains('fangsung') ||
+        u.contains('apianmeng') ||
+        u.contains('xianshipian') ||
+        u.contains('aomcyou')) {
+      // fangsung 的图片/视频 CDN 对 CDN 自身 origin 作 Referer 返回 403，
+      // 只接受站点 origin（实测 2026-11-28）。
+      siteOrigin = 'https://www.fangsung.com';
     } else if (u.contains('bestjavporn') || u.contains('pornfhd')) {
       siteOrigin = 'https://www.bestjavporn.com';
     }

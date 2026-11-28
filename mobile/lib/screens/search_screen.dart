@@ -594,7 +594,17 @@ class _SearchScreenState extends State<SearchScreen> {
               ),
             );
           }
-          return VideoCard(item: items[i], onTap: () => _openFeed(site, i));
+          return VideoCard(
+            item: items[i],
+            onTap: () => _openFeed(site, i),
+            resolveDuration: (site.parserId ?? site.id) == 'fangsung'
+                ? (item) =>
+                      context.read<GenericSiteApi>().resolveFeedDuration(
+                        site,
+                        item,
+                      )
+                : null,
+          );
         },
       ),
     );

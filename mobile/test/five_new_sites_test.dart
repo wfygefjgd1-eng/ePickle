@@ -5,6 +5,7 @@ import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:epickle/models/video_item.dart';
 import 'package:epickle/services/generic_site_api.dart';
 import 'package:epickle/services/source_catalog.dart';
 
@@ -52,7 +53,9 @@ void main() {
           video_url: 'https://www.85ro.com/get_file/3/5ba663094938998cceee1e63b5c555eb/10000/10383/10383.mp4/?v-acctoken=NTUyfDE0NTd8MHwwOTYxYTM4ZGQ1OTY4ZTBjYzMxMzkwNDQ5NGFkZWQwZg',
           event_reporting2: 'https://www.85ro.com/get_file/3/033adf57cb9b10dddea19373ddd6f9a0/10000/10383/10383.mp4/?v-acctoken=MTAzODN8MHwwfDg2MDBlOWYyZGE1YTc4YTIxMzBiOWFmZDdiZTZiN2My' }; </script>
       ''';
-      final detail = await apiWith({pageUrl: html}).getVideoDetail(ro85, pageUrl);
+      final detail = await apiWith({
+        pageUrl: html,
+      }).getVideoDetail(ro85, pageUrl);
       expect(detail.title, '大奶脫衣誘惑');
       expect(
         detail.streams.map((s) => s.url),
@@ -105,10 +108,7 @@ void main() {
         items.first.url,
         'https://91md.me/index.php/vod/play/id/43018/sid/1/nid/1.html',
       );
-      expect(
-        items.first.title,
-        '3P三洞填满顶级骚货舞蹈老师天生母狗体质三洞填满肏到腿软',
-      );
+      expect(items.first.title, '3P三洞填满顶级骚货舞蹈老师天生母狗体质三洞填满肏到腿软');
       expect(
         items.first.thumb,
         'https://23.225.11.173:8443/images/2026/11/27/e4594b796b59c8e5e79019d06b4e0cfd.jpg',
@@ -128,11 +128,15 @@ void main() {
           "url":"https:\\/\\/t27.cdn2020.com\\/video\\/m3u8\\/2026\\/11\\/27\\/00ce0c49\\/index.m3u8",
           "from":"mahua","id":"43018","sid":1,"nid":1}</script>
       ''';
-      final detail = await apiWith({pageUrl: html}).getVideoDetail(md91, pageUrl);
+      final detail = await apiWith({
+        pageUrl: html,
+      }).getVideoDetail(md91, pageUrl);
       expect(detail.title, '3P三洞填满顶级骚货舞蹈老师天生母狗体质');
       expect(
         detail.streams.map((s) => s.url),
-        contains('https://t27.cdn2020.com/video/m3u8/2026/11/27/00ce0c49/index.m3u8'),
+        contains(
+          'https://t27.cdn2020.com/video/m3u8/2026/11/27/00ce0c49/index.m3u8',
+        ),
       );
     });
   });
@@ -153,10 +157,7 @@ void main() {
 
       expect(items.length, 2);
       expect(items.first.url, 'https://www.qinav.com/video/949931.html');
-      expect(
-        items.first.title,
-        'VAIAV-009 Alinya 巨乳AI女神异世沦陷 爆操内射无码',
-      );
+      expect(items.first.title, 'VAIAV-009 Alinya 巨乳AI女神异世沦陷 爆操内射无码');
       expect(items.first.thumb, 'https://qin.toolmm.com/upload/94/99/31.jpg');
       expect(items.first.duration, '60:52');
     });
@@ -248,11 +249,15 @@ void main() {
         })();
         </script>
       ''';
-      final detail = await apiWith({pageUrl: html}).getVideoDetail(papalah, pageUrl);
+      final detail = await apiWith({
+        pageUrl: html,
+      }).getVideoDetail(papalah, pageUrl);
       expect(detail.title, '淫水都噴到嘴裏了');
       expect(
         detail.streams.map((s) => s.url),
-        contains('https://media.sslah.com/videos/57/57d20a57ac2481f9a0a2bbbaa51261ce.mp4'),
+        contains(
+          'https://media.sslah.com/videos/57/57d20a57ac2481f9a0a2bbbaa51261ce.mp4',
+        ),
       );
     });
   });
@@ -286,17 +291,99 @@ void main() {
       // pageUrl 统一用预编码形态（运行时传入原始中文等价）。
       const pageUrl =
           'https://www.fangsung.com/a%E7%89%87/226796/%E5%8F%A4%E3%81%84';
-      const html = '''
-        <title>古い-ニューちゃん完堕ち編01</title>
-        <script>var source = "https://bbcdn.xianshipian.com/animate/2026-11-26/2026112516/video.m3u8";
-        var hls = null; var player = null;</script>
-      ''';
-      final detail = await apiWith({pageUrl: html}).getVideoDetail(fangsung, pageUrl);
+      const playUrl =
+          'https://bbcdn.xianshipian.com/animate/2026-11-26/2026112516/video.m3u8';
+      final detail = await apiWith({
+        pageUrl:
+            '''
+          <title>古い-ニューちゃん完堕ち編01</title>
+          <script>var source = "$playUrl";
+          var hls = null; var player = null;</script>
+        ''',
+        playUrl: '''
+          #EXTM3U
+          #EXTINF:4.000000,
+          seg_000.ts
+          #EXTINF:4.000000,
+          seg_001.ts
+        ''',
+      }).getVideoDetail(fangsung, pageUrl);
       expect(detail.title, '古い-ニューちゃん完堕ち編01');
-      expect(
-        detail.streams.map((s) => s.url),
-        contains('https://bbcdn.xianshipian.com/animate/2026-11-26/2026112516/video.m3u8'),
+      expect(detail.streams.map((s) => s.url), contains(playUrl));
+      expect(detail.durationSec, 8);
+    });
+
+    test('卡片时长：按需回查详情页 var source + HLS #EXTINF', () async {
+      const pageUrl =
+          'https://www.fangsung.com/a%E7%89%87/226796/%E5%8F%A4%E3%81%84';
+      const playUrl =
+          'https://bbcdn.xianshipian.com/animate/2026-11-26/2026112516/video.m3u8';
+      final api = apiWith({
+        pageUrl:
+            '''
+          <title>古い-ニューちゃん完堕ち編01</title>
+          <script>var source = "$playUrl";
+          var hls = null;</script>
+        ''',
+        playUrl: '''
+          #EXTM3U
+          #EXT-X-VERSION:6
+          #EXTINF:4.000000,
+          seg_000.ts
+          #EXTINF:4.000000,
+          seg_001.ts
+          #EXTINF:1.500000,
+          seg_002.ts
+        ''',
+      });
+      final item = VideoItem(
+        url: pageUrl,
+        title: '古い-ニューちゃん完堕ち編01',
+        duration: '-',
       );
+
+      expect(await api.resolveFeedDuration(fangsung, item), '0:10');
+      // 第二次直接命中缓存，不再发请求。
+      expect(await api.resolveFeedDuration(fangsung, item), '0:10');
+    });
+
+    test('卡片时长：master playlist 跟随最高码率变体', () async {
+      const pageUrl =
+          'https://www.fangsung.com/a%E7%89%87/226796/%E5%8F%A4%E3%81%84';
+      const playUrl =
+          'https://bbcdn.xianshipian.com/animate/2026-11-26/2026112516/video.m3u8';
+      const highUrl =
+          'https://bbcdn.xianshipian.com/animate/2026-11-26/2026112516/high/index.m3u8';
+      final api = apiWith({
+        pageUrl: '<script>var source = "$playUrl";</script>',
+        playUrl: '''
+          #EXTM3U
+          #EXT-X-STREAM-INF:BANDWIDTH=800000
+          low/index.m3u8
+          #EXT-X-STREAM-INF:BANDWIDTH=2400000
+          high/index.m3u8
+        ''',
+        highUrl: '''
+          #EXTM3U
+          #EXTINF:6.000000,
+          seg_000.ts
+          #EXTINF:6.000000,
+          seg_001.ts
+        ''',
+      });
+      final item = VideoItem(url: pageUrl, title: 'x', duration: '-');
+
+      expect(await api.resolveFeedDuration(fangsung, item), '0:12');
+    });
+
+    test('卡片时长：详情页无 source 时返回 null（负缓存不重试）', () async {
+      const pageUrl =
+          'https://www.fangsung.com/a%E7%89%87/226796/%E5%8F%A4%E3%81%84';
+      final api = apiWith({pageUrl: '<title>没有播放源</title>'});
+      final item = VideoItem(url: pageUrl, title: 'x', duration: '-');
+
+      expect(await api.resolveFeedDuration(fangsung, item), isNull);
+      expect(await api.resolveFeedDuration(fangsung, item), isNull);
     });
   });
 }

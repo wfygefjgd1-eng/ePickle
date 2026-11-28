@@ -5,6 +5,25 @@
 
 ---
 
+## [2.8.67] - 2026-11-29 - fangsung 卡片缩略图 / 时长修复
+
+### 🛠️ 修复
+
+1. **fangsung 卡片缩略图**：图片 CDN `cdn52.apianmeng.com` 对 CDN 自身
+   origin 作 Referer 返回 403；`AppHttpHeaders.forMediaUrl` 补 fangsung
+   站点映射，卡片同时把详情页 URL 作为 `pageUrl` 传入，缩略图恢复显示。
+2. **fangsung 卡片时长**：列表页与详情页 HTML 都没有时长字段，改为卡片
+   按需回查详情页 `var source` 的 m3u8，汇总 `#EXTINF` 得到真实时长并
+   缓存；详情播放页复用同一逻辑，时长角标不再显示 `-`。
+3. **失败负缓存**：详情页无播放源或清单不可达时只回查一次，列表滚动
+   重建不会重复请求。
+
+### 🧪 测试
+
+- 新增 fangsung 卡片时长（媒体清单 / master 变体 / 无 source 负缓存）
+  与 CDN Referer 映射回归；`flutter analyze` 无问题，完整 `flutter test`
+  98 通过 / 2 跳过。
+
 ## [2.8.66] - 2026-11-28 - 移除直播播放进度条
 
 - 两个直播平台的横竖屏、搜索播放页移除底部进度条与时间读数，点播保持不变。

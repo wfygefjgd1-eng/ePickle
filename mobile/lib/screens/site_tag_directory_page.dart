@@ -187,6 +187,13 @@ class _SiteTagDirectoryPageState extends State<SiteTagDirectoryPage> {
     huangguo: context.read<HuangGuoApi>(),
   ).fetch(widget.site, tag, page: page, exclude: exclude);
 
+  /// fangsung 列表卡没有时长角标，卡片按需回查详情页 + HLS 清单。
+  Future<String?> Function(VideoItem)? get _durationResolver {
+    if ((widget.site.parserId ?? widget.site.id) != 'fangsung') return null;
+    final api = context.read<GenericSiteApi>();
+    return (item) => api.resolveFeedDuration(widget.site, item);
+  }
+
   SearchSource get _playbackSource =>
       switch (widget.site.parserId ?? widget.site.id) {
         'pornhub' => SearchSource.ph,
@@ -353,7 +360,11 @@ class _SiteTagDirectoryPageState extends State<SiteTagDirectoryPage> {
             ),
           );
         }
-        return VideoCard(item: _items[i], onTap: () => _openPlayer(i));
+        return VideoCard(
+          item: _items[i],
+          onTap: () => _openPlayer(i),
+          resolveDuration: _durationResolver,
+        );
       },
     );
   }

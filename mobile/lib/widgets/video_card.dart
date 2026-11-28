@@ -1,25 +1,88 @@
+import 'dart:async';
+
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 
 import '../models/video_item.dart';
 import '../utils/http_headers.dart';
 
-class VideoCard extends StatelessWidget {
+class VideoCard extends StatefulWidget {
   final VideoItem item;
   final VoidCallback onTap;
 
-  const VideoCard({super.key, required this.item, required this.onTap});
+  /// Optional lazy duration resolver for sites whose list HTML has no
+  /// duration badge (currently fangsung). Called when [item.duration] is '-'.
+  final Future<String?> Function(VideoItem item)? resolveDuration;
+
+  const VideoCard({
+    super.key,
+    required this.item,
+    required this.onTap,
+    this.resolveDuration,
+  });
+
+  @override
+  State<VideoCard> createState() => _VideoCardState();
+}
+
+class _VideoCardState extends State<VideoCard> {
+  String? _resolvedDuration;
+  bool _resolving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _maybeResolveDuration();
+  }
+
+  @override
+  void didUpdateWidget(covariant VideoCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.item.url != widget.item.url ||
+        oldWidget.item.duration != widget.item.duration) {
+      _resolvedDuration = null;
+      _resolving = false;
+      _maybeResolveDuration();
+    }
+  }
+
+  void _maybeResolveDuration() {
+    final resolver = widget.resolveDuration;
+    if (resolver == null || _resolving) return;
+    if (widget.item.duration != '-') return;
+    final url = widget.item.url;
+    _resolving = true;
+    unawaited(() async {
+      try {
+        final label = await resolver(widget.item);
+        if (!mounted || widget.item.url != url) return;
+        if (label != null && label.isNotEmpty && label != '-') {
+          setState(() => _resolvedDuration = label);
+        }
+      } catch (_) {
+        // Keep the '-' placeholder; the service negative-caches the miss so
+        // a rebuild does not retry the same page.
+      } finally {
+        _resolving = false;
+      }
+    }());
+  }
 
   @override
   Widget build(BuildContext context) {
-    final headers = AppHttpHeaders.forMediaUrl(item.thumb ?? item.url);
+    final item = widget.item;
+    final duration = _resolvedDuration ?? item.duration;
+    final headers = AppHttpHeaders.forMediaUrl(
+      item.thumb ?? item.url,
+      pageUrl: item.url,
+    );
     return RepaintBoundary(
       child: Card(
         color: const Color(0xFF2A2A2A),
         clipBehavior: Clip.antiAlias,
         margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
         child: InkWell(
-          onTap: onTap,
+          onTap: widget.onTap,
           child: LayoutBuilder(
             builder: (context, constraints) {
               final thumbnailWidth = (constraints.maxWidth * 0.4).clamp(
@@ -75,7 +138,7 @@ class VideoCard extends StatelessWidget {
                               borderRadius: BorderRadius.circular(3),
                             ),
                             child: Text(
-                              item.duration,
+                              duration,
                               style: const TextStyle(
                                 color: Colors.white,
                                 fontSize: 11,

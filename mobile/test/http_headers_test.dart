@@ -22,6 +22,23 @@ void main() {
     expect(headers['Origin'], 'https://fixture.test');
   });
 
+  test('fangsung CDN uses the site origin as referer', () {
+    // 图片 CDN 对 CDN 自身 origin 作 Referer 返回 403（2026-11-28 实测），
+    // 必须回落到站点 origin；卡片同时把详情页 URL 作为 pageUrl 传入。
+    final thumb = AppHttpHeaders.forMediaUrl(
+      'https://cdn52.apianmeng.com/kk55/animate/2026-11-25/2026112535.jpg',
+    );
+    expect(thumb['Referer'], 'https://www.fangsung.com/');
+    expect(thumb['Origin'], 'https://www.fangsung.com');
+
+    final hls = AppHttpHeaders.forMediaUrl(
+      'https://bbcdn.xianshipian.com/animate/2026-11-26/2026112535/video.m3u8',
+      pageUrl: 'https://www.fangsung.com/a%E7%89%87/x/226796',
+    );
+    expect(hls['Referer'], 'https://www.fangsung.com/a%E7%89%87/x/226796');
+    expect(hls['Origin'], 'https://www.fangsung.com');
+  });
+
   test('desktop-UA hosts switch UA for page fetches only by host', () {
     // 85ro / 91md：移动 UA 会拿到异步/精简模板（2026-11-28 实测），页面
     // 抓取必须用桌面 UA；其它站保持 iOS Safari UA。
@@ -53,8 +70,9 @@ void main() {
     );
     expect(AppHttpHeaders.wantsDesktopUa(null), isFalse);
 
-    final pageHeaders =
-        AppHttpHeaders.forSite('https://www.85ro.com/top-rated/1/');
+    final pageHeaders = AppHttpHeaders.forSite(
+      'https://www.85ro.com/top-rated/1/',
+    );
     expect(pageHeaders['User-Agent'], AppHttpHeaders.desktopUserAgent);
     expect(pageHeaders['User-Agent'], isNot(AppHttpHeaders.userAgent));
 

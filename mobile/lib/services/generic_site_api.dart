@@ -143,6 +143,14 @@ class GenericSiteApi {
     r'''<h5\s+class="card-title"[^>]*>([^<]+)</h5>''',
     caseSensitive: false,
   );
+  // fangsung 详情页 `var source = "…m3u8"`；列表卡没有时长角标，
+  // 卡片时长需按需回查详情页 + HLS 播放列表（见 resolveFeedDuration）。
+  static final _reFangsungSource = RegExp(
+    r'''var\s+source\s*=\s*["']([^"']+\.m3u8[^"']*)["']''',
+    caseSensitive: false,
+  );
+  static final _reExtinf = RegExp(r'#EXTINF:([\d.]+)');
+  static final _reStreamInfBandwidth = RegExp(r'BANDWIDTH=(\d+)');
   // ---- 啪啪啦 papalah（自研 CMS）----
   // 播放页内联混淆块：const _HEX = [片段,...]; const _PERM = [数字,...];
   // for(i) 拼接 parts[perm.indexOf(i)] → decodeURIComponent → 去掉页内
@@ -1323,6 +1331,107 @@ class GenericSiteApi {
     return results;
   }
 
+  /// Duration labels resolved lazily for feed cards whose list HTML has no
+  /// duration badge (currently fangsung). Keyed by item URL; negative results
+  /// are cached too, so a ListView rebuild does not re-hit a dead page.
+  final Map<String, String> _feedDurationCache = {};
+  final Set<String> _feedDurationMisses = {};
+  final Map<String, Future<String?>> _feedDurationFutures = {};
+
+  /// Resolve a feed card's duration on demand. Returns null for sites that
+  /// already put a real duration in the list (or when resolution fails).
+  Future<String?> resolveFeedDuration(SiteDef site, VideoItem item) {
+    if ((site.parserId ?? site.id) != 'fangsung') {
+      return Future<String?>.value(null);
+    }
+    final known = _feedDurationCache[item.url];
+    if (known != null) return Future<String?>.value(known);
+    if (_feedDurationMisses.contains(item.url)) {
+      return Future<String?>.value(null);
+    }
+    final pending = _feedDurationFutures[item.url];
+    if (pending != null) return pending;
+    final future = _resolveFangsungDuration(item).then((label) {
+      if (label == null || label.isEmpty || label == '-') {
+        _feedDurationMisses.add(item.url);
+        return null;
+      }
+      _feedDurationCache[item.url] = label;
+      return label;
+    }).whenComplete(() {
+      _feedDurationFutures.remove(item.url);
+    });
+    _feedDurationFutures[item.url] = future;
+    return future;
+  }
+
+  Future<String?> _resolveFangsungDuration(VideoItem item) async {
+    try {
+      final html = await _getHtml(
+        item.url,
+        timeout: const Duration(seconds: 8),
+      );
+      final source = _reFangsungSource.firstMatch(html)?.group(1);
+      if (source == null) return null;
+      final playUrl = _abs(item.url, source.replaceAll(r'\/', '/').trim());
+      final seconds = await _hlsDurationSeconds(playUrl, item.url);
+      if (seconds <= 0) return null;
+      return _formatDurationLabel(seconds);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Sum `#EXTINF` durations. Follows the highest-bandwidth variant once when
+  /// [playUrl] is a master playlist.
+  Future<int> _hlsDurationSeconds(String playUrl, String pageUrl) async {
+    try {
+      final headers = <String, String>{
+        ...AppHttpHeaders.forMediaUrl(playUrl, pageUrl: pageUrl),
+        'Accept': 'application/vnd.apple.mpegurl,application/x-mpegURL,*/*',
+      };
+      var body = await _getHtml(
+        playUrl,
+        headers: headers,
+        timeout: const Duration(seconds: 8),
+      );
+      if (body.contains('#EXT-X-STREAM-INF')) {
+        final lines = body.split(RegExp(r'\r?\n'));
+        String? variant;
+        var bestBw = -1;
+        for (var i = 0; i < lines.length; i++) {
+          final line = lines[i].trim();
+          if (!line.startsWith('#EXT-X-STREAM-INF')) continue;
+          final bw =
+              int.tryParse(
+                _reStreamInfBandwidth.firstMatch(line)?.group(1) ?? '',
+              ) ??
+              0;
+          if (i + 1 >= lines.length) continue;
+          final candidate = lines[i + 1].trim();
+          if (candidate.isEmpty || candidate.startsWith('#')) continue;
+          if (bw >= bestBw) {
+            bestBw = bw;
+            variant = candidate;
+          }
+        }
+        if (variant == null) return 0;
+        body = await _getHtml(
+          _abs(playUrl, variant),
+          headers: headers,
+          timeout: const Duration(seconds: 8),
+        );
+      }
+      var total = 0.0;
+      for (final match in _reExtinf.allMatches(body)) {
+        total += double.tryParse(match.group(1)!) ?? 0;
+      }
+      return total >= 1 ? total.round() : 0;
+    } catch (_) {
+      return 0;
+    }
+  }
+
   List<VideoItem> _parseFeedResponse(
       String body, String base, Set<String> seen, SiteDef site,
       {String? tagId}) {
@@ -2412,10 +2521,20 @@ class GenericSiteApi {
       if (ah != bh) return bh.compareTo(ah);
       return b.pixels.compareTo(a.pixels);
     });
+    // fangsung 详情页没有时长字段，播放列表本身带 #EXTINF；取一次媒体
+    // 清单即可得到真实总时长（列表卡另走 resolveFeedDuration 按需回查）。
+    var durationSec = _extractDurationSec(html);
+    if (durationSec <= 0 && ptype == 'fangsung') {
+      for (final stream in streams) {
+        if (!stream.url.toLowerCase().contains('.m3u8')) continue;
+        durationSec = await _hlsDurationSeconds(stream.url, url);
+        break;
+      }
+    }
     return VideoDetail(
       url: url,
       title: title,
-      durationSec: _extractDurationSec(html),
+      durationSec: durationSec,
       thumb: thumb,
       streams: streams,
     );

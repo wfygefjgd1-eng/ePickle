@@ -13,6 +13,7 @@ on:
           - ios
           - android
   push:
+    branches: [master]
     tags:
       - 'v*'
 
@@ -42,11 +43,19 @@ jobs:
 
       - name: Test
         working-directory: mobile
-        run: flutter test
+        run: |
+          set -o pipefail
+          if flutter test --reporter expanded 2>&1 | tee "$RUNNER_TEMP/flutter-tests.log"; then
+            exit 0
+          fi
+          grep -E '\[E\]|^[[:space:]]*(Expected:|Actual:)' "$RUNNER_TEMP/flutter-tests.log" | head -n 12 | while IFS= read -r line; do
+            printf '::error::%s\n' "${line//%/%25}"
+          done
+          exit 1
 
   android:
     needs: quality
-    if: ${{ github.event_name == 'push' || github.event.inputs.platforms != 'ios' }}
+    if: ${{ github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && github.event.inputs.platforms != 'ios') }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -93,7 +102,7 @@ jobs:
 
   ios:
     needs: quality
-    if: ${{ github.event_name == 'push' || github.event.inputs.platforms != 'android' }}
+    if: ${{ github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && github.event.inputs.platforms != 'android') }}
     # macos-14（ARM64）已于 2026-11-02 下线。2026-11 中旬起 GitHub 的
     # macOS 15/26 ARM64 托管机频繁「分配到机器但永不上线」，排队 15 分钟
     # 后任务被自动取消（actions/runner-images#15291）。Intel 镜像不受该
@@ -255,7 +264,7 @@ jobs:
 
   publish:
     needs: [quality, android, ios]
-    if: ${{ github.event_name == 'push' || github.event.inputs.platforms == 'all' }}
+    if: ${{ github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && github.event.inputs.platforms == 'all') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4

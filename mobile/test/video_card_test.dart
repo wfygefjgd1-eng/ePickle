@@ -34,11 +34,11 @@ void main() {
 
     requests[2].complete('3:00');
     requests[1].complete('2:00');
-    await tester.pump();
+    await tester.pumpAndSettle();
     expect(find.text('3:00'), findsOneWidget);
 
     requests[0].complete('1:00');
-    await tester.pump();
+    await tester.pumpAndSettle();
     expect(find.text('3:00'), findsOneWidget);
     expect(find.text('1:00'), findsNothing);
   });
@@ -61,7 +61,7 @@ void main() {
     await show(item);
     await show(item.copyWith(duration: '4:00'));
     request.complete('1:00');
-    await tester.pump();
+    await tester.pumpAndSettle();
 
     expect(find.text('4:00'), findsOneWidget);
     expect(find.text('1:00'), findsNothing);

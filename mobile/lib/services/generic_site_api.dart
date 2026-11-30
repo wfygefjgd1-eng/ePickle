@@ -1334,8 +1334,8 @@ class GenericSiteApi {
   /// Duration labels resolved lazily for feed cards whose list HTML has no
   /// duration badge (currently fangsung). Keyed by item URL; negative results
   /// are cached too, so a ListView rebuild does not re-hit a dead page.
-  final Map<String, String> _feedDurationCache = {};
-  final Set<String> _feedDurationMisses = {};
+  static const _maxFeedDurationEntries = 256;
+  final Map<String, String?> _feedDurationCache = {};
   final Map<String, Future<String?>> _feedDurationFutures = {};
 
   /// Resolve a feed card's duration on demand. Returns null for sites that
@@ -1344,24 +1344,26 @@ class GenericSiteApi {
     if ((site.parserId ?? site.id) != 'fangsung') {
       return Future<String?>.value(null);
     }
-    final known = _feedDurationCache[item.url];
-    if (known != null) return Future<String?>.value(known);
-    if (_feedDurationMisses.contains(item.url)) {
-      return Future<String?>.value(null);
+    final url = item.url;
+    if (_feedDurationCache.containsKey(url)) {
+      final cached = _feedDurationCache.remove(url);
+      _feedDurationCache[url] = cached;
+      return Future<String?>.value(cached);
     }
-    final pending = _feedDurationFutures[item.url];
+    final pending = _feedDurationFutures[url];
     if (pending != null) return pending;
-    final future = _resolveFangsungDuration(item).then((label) {
-      if (label == null || label.isEmpty || label == '-') {
-        _feedDurationMisses.add(item.url);
-        return null;
-      }
-      _feedDurationCache[item.url] = label;
-      return label;
-    }).whenComplete(() {
-      _feedDurationFutures.remove(item.url);
-    });
-    _feedDurationFutures[item.url] = future;
+    final future = _resolveFangsungDuration(item)
+        .then((label) {
+          _feedDurationCache[url] = label;
+          if (_feedDurationCache.length > _maxFeedDurationEntries) {
+            _feedDurationCache.remove(_feedDurationCache.keys.first);
+          }
+          return label;
+        })
+        .whenComplete(() {
+          _feedDurationFutures.remove(url);
+        });
+    _feedDurationFutures[url] = future;
     return future;
   }
 

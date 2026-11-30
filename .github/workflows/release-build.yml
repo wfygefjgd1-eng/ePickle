@@ -78,7 +78,7 @@ jobs:
           VER=$(grep '^version:' pubspec.yaml | head -1 | sed 's/version: //;s/+.*//')
           cp -f build/app/outputs/flutter-apk/app-release.apk \
             "build/dist/ePickle-v${VER}-Android.apk"
-          shasum -a 256 "build/dist/ePickle-v${VER}-Android.apk" | tee build/dist/SHA256-Android.txt
+          (cd build/dist && shasum -a 256 "ePickle-v${VER}-Android.apk" > SHA256-Android.txt)
           ls -lh build/dist/
           echo "VER=$VER" >> "$GITHUB_ENV"
 
@@ -241,7 +241,7 @@ jobs:
                           zf.writestr(zinfo, f.read())
           print("wrote", ipa, os.path.getsize(ipa))
           PY
-          shasum -a 256 "$IPA" | tee build/dist/SHA256-iOS.txt
+          (cd build/dist && shasum -a 256 "$(basename "$IPA")" > SHA256-iOS.txt)
           ls -lh build/dist/
 
       - uses: actions/upload-artifact@v7
@@ -270,14 +270,21 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          APK=$(find artifacts -name 'ePickle-*-Android.apk' -o -name 'PHUB-Player-*-Android.apk' | head -1)
-          IPA=$(find artifacts -name 'ePickle-*-iOS.ipa' -o -name 'PHUB-Player-*-iOS.ipa' | head -1)
-          SHA_A=$(find artifacts -name 'SHA256-Android.txt' | head -1 || true)
-          SHA_I=$(find artifacts -name 'SHA256-iOS.txt' | head -1 || true)
+          APK=$(find artifacts/android-apk -maxdepth 1 -name 'ePickle-*-Android.apk')
           test -f "$APK"
+          VER=$(basename "$APK" | sed -n 's/^ePickle-v\(.*\)-Android\.apk$/\1/p')
+          test -n "$VER"
+          IPA="artifacts/ios-ipa/ePickle-v${VER}-iOS.ipa"
           test -f "$IPA"
-          VER=$(basename "$APK" | sed -n 's/.*-v\(.*\)-Android.apk/\1/p')
+          SHA_A=artifacts/android-apk/SHA256-Android.txt
+          SHA_I=artifacts/ios-ipa/SHA256-iOS.txt
+          (cd artifacts/android-apk && sha256sum --strict --check SHA256-Android.txt)
+          (cd artifacts/ios-ipa && sha256sum --strict --check SHA256-iOS.txt)
           TAG="v${VER}"
+          if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" != "$TAG" ]]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match build version $TAG"
+            exit 1
+          fi
 
           NOTES=$(cat <<EOF
           ## 稳定版 ePickle v${VER}
@@ -302,17 +309,18 @@ jobs:
           EOF
           )
 
-          if ! gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
-            gh release create "$TAG" --repo "${{ github.repository }}" \
+          ARGS=("$APK" "$IPA" "$SHA_A" "$SHA_I")
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" "${ARGS[@]}" --repo "$GITHUB_REPOSITORY" --clobber
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" \
               --title "v${VER} — ePickle 稳定版" \
               --notes "$NOTES"
           else
-            gh release edit "$TAG" --repo "${{ github.repository }}" \
+            TAG_ARGS=(--target "$GITHUB_SHA")
+            if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+              TAG_ARGS=(--verify-tag)
+            fi
+            gh release create "$TAG" "${ARGS[@]}" "${TAG_ARGS[@]}" --repo "$GITHUB_REPOSITORY" \
               --title "v${VER} — ePickle 稳定版" \
               --notes "$NOTES"
           fi
-
-          ARGS=("$APK" "$IPA")
-          [ -n "${SHA_A:-}" ] && [ -f "$SHA_A" ] && ARGS+=("$SHA_A")
-          [ -n "${SHA_I:-}" ] && [ -f "$SHA_I" ] && ARGS+=("$SHA_I")
-          gh release upload "$TAG" "${ARGS[@]}" --repo "${{ github.repository }}" --clobber

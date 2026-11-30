@@ -27,7 +27,7 @@ class VideoCard extends StatefulWidget {
 
 class _VideoCardState extends State<VideoCard> {
   String? _resolvedDuration;
-  bool _resolving = false;
+  Object? _durationRequest;
 
   @override
   void initState() {
@@ -39,31 +39,30 @@ class _VideoCardState extends State<VideoCard> {
   void didUpdateWidget(covariant VideoCard oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.item.url != widget.item.url ||
-        oldWidget.item.duration != widget.item.duration) {
+        oldWidget.item.duration != widget.item.duration ||
+        (oldWidget.resolveDuration == null) != (widget.resolveDuration == null)) {
       _resolvedDuration = null;
-      _resolving = false;
+      _durationRequest = null;
       _maybeResolveDuration();
     }
   }
 
   void _maybeResolveDuration() {
     final resolver = widget.resolveDuration;
-    if (resolver == null || _resolving) return;
-    if (widget.item.duration != '-') return;
-    final url = widget.item.url;
-    _resolving = true;
+    final item = widget.item;
+    if (resolver == null || item.duration != '-') return;
+    final request = Object();
+    _durationRequest = request;
     unawaited(() async {
       try {
-        final label = await resolver(widget.item);
-        if (!mounted || widget.item.url != url) return;
+        final label = await resolver(item);
+        if (!mounted || !identical(_durationRequest, request)) return;
         if (label != null && label.isNotEmpty && label != '-') {
           setState(() => _resolvedDuration = label);
         }
       } catch (_) {
         // Keep the '-' placeholder; the service negative-caches the miss so
         // a rebuild does not retry the same page.
-      } finally {
-        _resolving = false;
       }
     }());
   }

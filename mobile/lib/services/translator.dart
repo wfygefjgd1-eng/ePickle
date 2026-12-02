@@ -22,6 +22,8 @@ class Translator {
   // per-flush SharedPreferences write small (the whole cache is re-encoded
   // as one string on every burst of title translations).
   static const _maxDiskEntries = 200;
+  final _pending = <String, Future<String?>>{};
+  Future<void>? _diskLoad;
   bool _diskLoaded = false;
   Timer? _persistTimer;
   bool _persisting = false;
@@ -33,6 +35,12 @@ class Translator {
 
   Future<void> _ensureDisk() async {
     if (_diskLoaded) return;
+    await (_diskLoad ??= _loadDisk().whenComplete(() {
+      _diskLoad = null;
+    }));
+  }
+
+  Future<void> _loadDisk() async {
     try {
       final p = await SharedPreferences.getInstance();
       final raw = p.getString(_diskKey);
@@ -124,6 +132,15 @@ class Translator {
       _cache[key] = hit;
       return hit;
     }
+    final pending = _pending.putIfAbsent(key, () {
+      return _fetch(raw, key, from, to).whenComplete(() {
+        _pending.remove(key);
+      });
+    });
+    return await pending ?? text;
+  }
+
+  Future<String?> _fetch(String raw, String key, String from, String to) async {
     try {
       final encoded = Uri.encodeQueryComponent(
         raw.length > 4500 ? raw.substring(0, 4500) : raw,
@@ -140,10 +157,10 @@ class Translator {
         try {
           data = jsonDecode(data);
         } catch (_) {
-          return text;
+          return null;
         }
       }
-      if (data is! List || data.isEmpty || data[0] is! List) return text;
+      if (data is! List || data.isEmpty || data[0] is! List) return null;
       final buf = StringBuffer();
       for (final part in data[0] as List) {
         if (part is List && part.isNotEmpty && part[0] != null) {
@@ -151,9 +168,10 @@ class Translator {
         }
       }
       final out = buf.toString().trim();
-      final result = out.isEmpty ? text : out;
+      if (out.isEmpty) return null;
+      final result = out;
       if (_looksLikeGarbageTitle(result) && !_looksLikeGarbageTitle(raw)) {
-        return text;
+        return null;
       }
       _cache.remove(key);
       _cache[key] = result;
@@ -166,7 +184,7 @@ class Translator {
       _schedulePersist();
       return result;
     } catch (_) {
-      return text;
+      return null;
     }
   }
 
@@ -174,18 +192,15 @@ class Translator {
     if (texts.isEmpty) return [];
     await _ensureDisk();
     final out = List<String>.filled(texts.length, '');
-    const chunk = 5;
-    for (var i = 0; i < texts.length; i += chunk) {
-      final end = (i + chunk > texts.length) ? texts.length : i + chunk;
-      final futures = <Future<String>>[];
-      for (var j = i; j < end; j++) {
-        futures.add(enToZh(texts[j]));
-      }
-      final parts = await Future.wait(futures);
-      for (var k = 0; k < parts.length; k++) {
-        out[i + k] = parts[k];
+    var next = 0;
+    Future<void> worker() async {
+      while (next < texts.length) {
+        final index = next++;
+        out[index] = await enToZh(texts[index]);
       }
     }
+
+    await Future.wait(List.generate(texts.length.clamp(1, 5), (_) => worker()));
     return out;
   }
 

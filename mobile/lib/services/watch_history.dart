@@ -114,7 +114,9 @@ class WatchHistory extends ChangeNotifier {
   Future<void> record(VideoItem item) async {
     final url = item.url.trim();
     if (url.isEmpty) return;
-    _items.removeWhere((e) => e.viewkey == item.viewkey || e.url == url);
+    final key = item.viewkey;
+    _items.removeWhere((e) => e.viewkey == key ||
+        (e.episode == item.episode && e.url.trim() == url));
     _items.insert(
       0,
       VideoItem(

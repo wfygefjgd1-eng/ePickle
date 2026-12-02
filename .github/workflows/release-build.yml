@@ -127,15 +127,16 @@ jobs:
         run: |
           set -euo pipefail
           # Flutter may still complain about Development Team; fall back to xcodebuild.
-          flutter build ios --release --no-codesign 2>&1 | tee /tmp/flutter_ios_build.log || true
-          if [ -d "build/ios/iphoneos/Runner.app" ]; then
-            echo "Runner.app ready"
-            exit 0
-          fi
-          if [ -d "build/ios/Release-iphoneos/Runner.app" ]; then
-            mkdir -p build/ios/iphoneos
-            cp -R build/ios/Release-iphoneos/Runner.app build/ios/iphoneos/
-            exit 0
+          if flutter build ios --release --no-codesign 2>&1 | tee /tmp/flutter_ios_build.log; then
+            if [ -d "build/ios/iphoneos/Runner.app" ]; then
+              echo "Runner.app ready"
+              exit 0
+            fi
+            if [ -d "build/ios/Release-iphoneos/Runner.app" ]; then
+              mkdir -p build/ios/iphoneos
+              cp -R build/ios/Release-iphoneos/Runner.app build/ios/iphoneos/
+              exit 0
+            fi
           fi
           cd ios
           xcodebuild -workspace Runner.xcworkspace \

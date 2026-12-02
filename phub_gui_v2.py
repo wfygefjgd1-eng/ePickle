@@ -601,6 +601,9 @@ class PHUBApp:
             self.mpv.seek_relative(secs)
 
     def _set_dark_title_bar(self):
+        if sys.platform != "win32":
+            return
+
         def _apply():
             import ctypes
             hwnd = ctypes.windll.user32.GetAncestor(self.root.winfo_id(), 2)
@@ -835,7 +838,7 @@ class PHUBApp:
                 r = await coro
                 if cb: self.root.after(0, cb, r)
             except Exception as e:
-                self.root.after(0, lambda: messagebox.showerror("错误", str(e)))
+                self.root.after(0, messagebox.showerror, "错误", str(e))
         return t()
 
     def _parse_m3u8(self, text):
@@ -940,7 +943,7 @@ class PHUBApp:
                 self.root.after(0, lambda: self._on_stream_ready(stream, title, status_lbl, v.title, dur))
             except Exception as e:
                 _dbg(f"_bg: exception: {e}")
-                self.root.after(0, lambda: messagebox.showerror("错误", str(e)))
+                self.root.after(0, messagebox.showerror, "错误", str(e))
         threading.Thread(target=_bg, daemon=True).start()
 
     def _on_stream_ready(self, stream, title, status_lbl, vtitle, expected_duration=0):
@@ -1115,7 +1118,7 @@ class PHUBApp:
             results = results[:50]
             self.root.after(0, lambda: self._fill_recommend(results))
         except Exception as e:
-            self.root.after(0, lambda: self.r_lbl.config(text=f"加载失败: {e}"))
+            self.root.after(0, lambda message=str(e): self.r_lbl.config(text=f"加载失败: {message}"))
 
     def _fill_recommend(self, results):
         if not self._running:

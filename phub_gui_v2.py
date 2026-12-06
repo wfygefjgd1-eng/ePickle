@@ -67,12 +67,11 @@ def translate_en_to_zh(text):
 def translate_batch_zh(texts):
     if not texts:
         return []
-    translations = {}
-    for title in dict.fromkeys(texts):
-        if translations:
-            time.sleep(0.15)
-        translations[title] = translate_en_to_zh(title)
-    return [translations[title] for title in texts]
+    results = []
+    for t in texts:
+        results.append(translate_en_to_zh(t))
+        time.sleep(0.15)
+    return results
 
 
 class Toast:
@@ -469,8 +468,6 @@ class PHUBApp:
         self.mpv = MpvPlayer()
         self.translator = RealtimeTranslator(callback=self._on_subtitle_text)
         self._proxy_server = None
-        self._search_generation = 0
-        self._recommend_generation = 0
         self._running = True
 
         style = ttk.Style()
@@ -1008,8 +1005,6 @@ class PHUBApp:
                 n = 10
         except (ValueError, tk.TclError):
             n = 10
-        self._search_generation += 1
-        generation = self._search_generation
         self.s_lbl.config(text="搜索中..."); self.s_tree.delete(*self.s_tree.get_children())
         async def f():
             r = []
@@ -1018,22 +1013,22 @@ class PHUBApp:
                 if len(r) >= n: break
             return r
         def done(vs):
-            if not self._running or generation != self._search_generation:
+            if not self._running:
                 return
             for v in vs:
                 m,s = divmod(v.duration,60)
                 self.s_tree.insert("","end",values=(v.title,f"{m}:{s:02d}",v.url))
             self.s_lbl.config(text=f"找到 {len(vs)} 个 | 翻译中...")
-            threading.Thread(target=self._translate_search_tree, args=(vs, generation), daemon=True).start()
+            threading.Thread(target=self._translate_search_tree, args=(vs,), daemon=True).start()
         self.run_async(f(), done)
 
-    def _translate_search_tree(self, vs, generation):
+    def _translate_search_tree(self, vs):
         titles = [v.title for v in vs]
         translated = translate_batch_zh(titles)
-        self.root.after(0, self._apply_search_translations, vs, translated, generation)
+        self.root.after(0, lambda: self._apply_search_translations(vs, translated))
 
-    def _apply_search_translations(self, vs, translated, generation):
-        if not self._running or generation != self._search_generation:
+    def _apply_search_translations(self, vs, translated):
+        if not self._running:
             return
         items = self.s_tree.get_children()
         for i, (item, zh) in enumerate(zip(items, translated)):
@@ -1060,12 +1055,11 @@ class PHUBApp:
         self.r_lbl = tk.Label(p, text="填入浏览器Cookie可获取个性化推荐", bg="#1e1e1e", fg="#888"); self.r_lbl.pack(fill="x", padx=10, pady=(0,5))
 
     def do_recommend(self):
-        self._recommend_generation += 1
         self.r_lbl.config(text="加载中..."); self.r_tree.delete(*self.r_tree.get_children())
         cookie = self.r_cookie.get().strip()
-        threading.Thread(target=self._fetch_recommend, args=(cookie, self._recommend_generation), daemon=True).start()
+        threading.Thread(target=self._fetch_recommend, args=(cookie,), daemon=True).start()
 
-    def _fetch_recommend(self, cookie, generation):
+    def _fetch_recommend(self, cookie):
         import re as _re
         import random as _rnd
         import curl_cffi.requests as requests
@@ -1089,8 +1083,6 @@ class PHUBApp:
             seen = set()
             results = []
             for u in urls:
-                if generation != self._recommend_generation or not self._running:
-                    return
                 try:
                     r = session.get(u, headers=headers, timeout=15)
                     if r.status_code != 200:
@@ -1111,9 +1103,7 @@ class PHUBApp:
                                 if dur != "-":
                                     try:
                                         parts = dur.split(":")
-                                        secs = 0
-                                        for part in parts:
-                                            secs = secs * 60 + int(part)
+                                        secs = int(parts[0]) * 60 + int(parts[1]) if len(parts) == 2 else int(parts[0])
                                         if secs < 30:
                                             continue
                                     except Exception:
@@ -1126,28 +1116,25 @@ class PHUBApp:
                     break
             _rnd.shuffle(results)
             results = results[:50]
-            self.root.after(0, self._fill_recommend, results, generation)
+            self.root.after(0, lambda: self._fill_recommend(results))
         except Exception as e:
-            def show_error(message=str(e)):
-                if self._running and generation == self._recommend_generation:
-                    self.r_lbl.config(text=f"加载失败: {message}")
-            self.root.after(0, show_error)
+            self.root.after(0, lambda message=str(e): self.r_lbl.config(text=f"加载失败: {message}"))
 
-    def _fill_recommend(self, results, generation):
-        if not self._running or generation != self._recommend_generation:
+    def _fill_recommend(self, results):
+        if not self._running:
             return
         for title, dur, url in results:
             self.r_tree.insert("", "end", values=(title, dur, url))
         self.r_lbl.config(text=f"推荐 {len(results)} 个 | 翻译中...")
-        threading.Thread(target=self._translate_recommend_tree, args=(results, generation), daemon=True).start()
+        threading.Thread(target=self._translate_recommend_tree, args=(results,), daemon=True).start()
 
-    def _translate_recommend_tree(self, results, generation):
+    def _translate_recommend_tree(self, results):
         titles = [title for title, dur, url in results]
         translated = translate_batch_zh(titles)
-        self.root.after(0, self._apply_recommend_translations, results, translated, generation)
+        self.root.after(0, lambda: self._apply_recommend_translations(results, translated))
 
-    def _apply_recommend_translations(self, results, translated, generation):
-        if not self._running or generation != self._recommend_generation:
+    def _apply_recommend_translations(self, results, translated):
+        if not self._running:
             return
         items = self.r_tree.get_children()
         for i, (item, zh) in enumerate(zip(items, translated)):

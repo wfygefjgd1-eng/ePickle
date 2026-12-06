@@ -1,7 +1,7 @@
 name: epickle
 description: ePickle 鈥?multi-source video player for Android/iOS sideload
 publish_to: "none"
-version: 2.8.73+355
+version: 2.8.74+356
 
 environment:
   sdk: ">=3.12.0 <4.0.0"

@@ -22,20 +22,16 @@ Future<void> main() async {
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
   }
 
-  // Android: Dio must learn system HTTP proxy before first feed request.
-  // WebView already follows system proxy; Dart HttpClient does not.
-  await AppHttpClient.refreshSystemProxy();
-
   final settings = AppSettings();
   final layout = LayoutSettings();
   final history = WatchHistory();
 
-  // Load prefs in parallel: they are independent, and cold start pays only the
-  // slowest of the three platform-channel/disk latencies instead of their sum.
+  // History loads on first use. Discover the proxy while reading preferences
+  // so the first feed request already has the correct network configuration.
   await Future.wait([
+    AppHttpClient.refreshSystemProxy(),
     settings.load(),
     layout.load(),
-    history.load(),
   ]);
 
   // Wipe transient caches on every cold start so disk usage never grows

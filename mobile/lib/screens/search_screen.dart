@@ -32,7 +32,7 @@ class _SearchScreenState extends State<SearchScreen> {
   final _focus = FocusNode();
 
   String _lastQuery = '';
-  String? _enQuery;
+  final _queryBySite = <String, String>{};
   int _searchGen = 0;
   String? _activeSiteId;
 
@@ -89,7 +89,7 @@ class _SearchScreenState extends State<SearchScreen> {
     _unfocus();
     final gen = ++_searchGen;
     _lastQuery = q;
-    _enQuery = null;
+    _queryBySite.clear();
 
     final sites = _sites;
     if (sites.isEmpty) return;
@@ -107,25 +107,32 @@ class _SearchScreenState extends State<SearchScreen> {
     });
 
     final tr = context.read<Translator>();
-    var en = q;
-    if (tr.containsChinese(q)) {
-      try {
-        final t = await tr.zhToEn(q);
-        if (t.trim().isNotEmpty) en = t.trim();
-      } catch (_) {}
+    final needsTranslation = tr.containsChinese(q);
+    final waiting = <SiteDef>[];
+    void start(SiteDef site, String query) {
+      _queryBySite[site.id] = query;
+      _searchOne(site, query, 1, replace: true, gen: gen);
     }
-    if (!mounted || gen != _searchGen) return;
-    _enQuery = en;
 
     for (final site in sites) {
-      final query = (site.id == 'mitao' ||
-              site.id == 'huangguo' ||
-              site.id == 'langmei' ||
-              site.id == 'yaofafa')
-          ? q
-          : en;
-      // ignore: unawaited_futures
-      _searchOne(site, query, 1, replace: true, gen: gen);
+      if (needsTranslation &&
+          site.id != 'mitao' &&
+          site.id != 'huangguo' &&
+          !site.isLangmeiParser) {
+        waiting.add(site);
+      } else {
+        start(site, q);
+      }
+    }
+    if (waiting.isEmpty) return;
+    var translated = q;
+    try {
+      final result = (await tr.zhToEn(q)).trim();
+      if (result.isNotEmpty) translated = result;
+    } catch (_) {}
+    if (!mounted || gen != _searchGen) return;
+    for (final site in waiting) {
+      start(site, translated);
     }
   }
 
@@ -186,7 +193,7 @@ class _SearchScreenState extends State<SearchScreen> {
         _loading[id] = false;
         // fresh 为空只说明本页全是已见过的重复项(站点翻页常有漂移),
         // 页码已推进,不能据此关死翻页;末页自然以空列表收尾。
-        _hasMore[id] = list.isNotEmpty && !capped;
+        _hasMore[id] = list.isNotEmpty && merged.length < _maxResultsPerSrc;
       });
     } catch (e) {
       if (!mounted || gen != _searchGen) return;
@@ -202,12 +209,8 @@ class _SearchScreenState extends State<SearchScreen> {
     if (_loading[id] == true || _lastQuery.isEmpty) return;
     if (_hasMore[id] == false) return;
     final next = (_page[id] ?? 1) + 1;
-    final q = site.id == 'mitao' ? _lastQuery : (_enQuery ?? _lastQuery);
-    if (site.id == 'huangguo') {
-      // 黄果为中文站，搜索词保持原样。
-      await _searchOne(site, _lastQuery, next, replace: false, gen: _searchGen);
-      return;
-    }
+    final q = _queryBySite[id];
+    if (q == null) return;
     await _searchOne(site, q, next, replace: false, gen: _searchGen);
   }
 
@@ -536,10 +539,8 @@ class _SearchScreenState extends State<SearchScreen> {
                   backgroundColor: const Color(0xFFFF6B35),
                 ),
                 onPressed: () {
-                  final q = (site.id == 'mitao' || site.id == 'huangguo')
-                      ? _lastQuery
-                      : (_enQuery ?? _lastQuery);
-                  if (q.isEmpty) {
+                  final q = _queryBySite[site.id];
+                  if (q == null) {
                     _runAll();
                   } else {
                     _searchOne(site, q, 1, replace: true, gen: _searchGen);

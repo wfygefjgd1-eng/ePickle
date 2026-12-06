@@ -274,17 +274,18 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   /// overrides first, then the site's own parser): caching a detail parsed
   /// with the wrong site's rules would poison the feed's playback.
   Future<VideoDetail?> _prewarmDetail(SiteDef site, VideoItem item) async {
-    final low = item.url.toLowerCase();
+    final host = Uri.tryParse(item.url)?.host ?? '';
+    bool matchesHost(String domain) => host == domain || host.endsWith('.$domain');
     try {
       final Future<VideoDetail> fetch;
-      if (low.contains('huangguoai') || low.contains('gitiecgad.cc')) {
+      if (host.contains('huangguoai') || matchesHost('gitiecgad.cc')) {
         // 黄果 detail/episode flow lives in HuangGuoWebPage — skip.
         return null;
-      } else if (low.contains('xvideos.com') || low.contains('xvideos.es')) {
+      } else if (matchesHost('xvideos.com') || matchesHost('xvideos.es')) {
         fetch = context.read<XvideosApi>().getVideoDetail(item.url);
-      } else if (low.contains('mitaohk.com')) {
+      } else if (matchesHost('mitaohk.com')) {
         fetch = context.read<MitaoApi>().getVideoDetail(item.url);
-      } else if (low.contains('pornhub.com') || low.contains('pornhub.org')) {
+      } else if (matchesHost('pornhub.com') || matchesHost('pornhub.org')) {
         fetch = context.read<PhubApi>().getVideoDetail(item.url);
       } else if (site.id == 'pornhub' ||
           site.id == 'xvideos' ||
@@ -299,18 +300,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         // Generic sites: the screens parse a URL that points at another
         // catalog site with THAT site's rules — never prewarm those, the
         // cached detail could carry the wrong parser's streams.
-        SiteDef? hostSite;
-        for (final s in SourceCatalog.all) {
-          if (s.kind != SiteKind.video) continue;
-          final hit = s.mirrors.any((m) {
-            final h = Uri.tryParse(m)?.host.toLowerCase() ?? '';
-            return h.isNotEmpty && low.contains(h);
-          });
-          if (hit) {
-            hostSite = s;
-            break;
-          }
-        }
+        final hostSite = SourceCatalog.videoSiteForHost(host);
         if (hostSite != null && hostSite.id != site.id) return null;
         fetch = context.read<GenericSiteApi>().getVideoDetail(site, item.url);
       }

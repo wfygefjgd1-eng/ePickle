@@ -136,8 +136,8 @@ class AppSettings extends ChangeNotifier {
     }
 
     try {
-      // Android: make Dio follow system HTTP proxy like WebView. main() already
-      // awaited a refresh; joining the throttled/in-flight result is nearly
+      // Android: make Dio follow system HTTP proxy like WebView. main() starts
+      // a concurrent refresh; joining the throttled/in-flight result is nearly
       // free and avoids a second native detection. The whole tail stays inside
       // a try so a detection failure can never blank the app at startup.
       await AppHttpClient.refreshSystemProxy();

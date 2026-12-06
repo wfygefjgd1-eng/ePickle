@@ -1015,33 +1015,23 @@ class VideoFeedScreenState extends State<VideoFeedScreen>
 
   Future<VideoDetail> _fetchDetail(String url) {
     // Prefer host-based adapters when FreePorn (or other directories) link out.
-    final low = url.toLowerCase();
-    if (widget.site?.id == 'huangguo' || low.contains('huangguoai')) {
+    final host = Uri.tryParse(url)?.host ?? '';
+    bool matchesHost(String domain) => host == domain || host.endsWith('.$domain');
+    if (widget.site?.id == 'huangguo' || host.contains('huangguoai')) {
       return context.read<HuangGuoApi>().getVideoDetail(url);
     }
-    if (low.contains('xvideos.com') || low.contains('xvideos.es')) {
+    if (matchesHost('xvideos.com') || matchesHost('xvideos.es')) {
       return context.read<XvideosApi>().getVideoDetail(url);
     }
-    if (low.contains('mitaohk.com')) {
+    if (matchesHost('mitaohk.com')) {
       return context.read<MitaoApi>().getVideoDetail(url);
     }
-    if (low.contains('pornhub.com') || low.contains('pornhub.org')) {
+    if (matchesHost('pornhub.com') || matchesHost('pornhub.org')) {
       return context.read<PhubApi>().getVideoDetail(url);
     }
     if (_useGeneric && widget.site != null) {
       // If the card points at another built-in site, parse with that site's rules.
-      SiteDef? hostSite;
-      for (final s in SourceCatalog.all) {
-        if (s.kind != SiteKind.video) continue;
-        final hit = s.mirrors.any((m) {
-          final h = Uri.tryParse(m)?.host.toLowerCase() ?? '';
-          return h.isNotEmpty && low.contains(h);
-        });
-        if (hit) {
-          hostSite = s;
-          break;
-        }
-      }
+      final hostSite = SourceCatalog.videoSiteForHost(host);
       return context.read<GenericSiteApi>().getVideoDetail(
         hostSite ?? widget.site!,
         url,
@@ -1237,18 +1227,20 @@ class VideoFeedScreenState extends State<VideoFeedScreen>
       _detailCache[index] = prewarmed;
       return Future.value(prewarmed);
     }
-    final future = _fetchDetail(url)
-        .then((d) {
-          _inflightDetails.remove(index);
-          if (mounted && index < _items.length && _items[index].url == url) {
-            _detailCache[index] = d;
-          }
-          return d;
-        })
-        .catchError((Object e) {
-          _inflightDetails.remove(index);
-          throw e;
-        });
+    late final Future<VideoDetail> future;
+    future = _fetchDetail(url).then((detail) {
+      if (mounted &&
+          identical(_inflightDetails[index], future) &&
+          index < _items.length &&
+          _items[index].url == url) {
+        _detailCache[index] = detail;
+      }
+      return detail;
+    }).whenComplete(() {
+      if (identical(_inflightDetails[index], future)) {
+        _inflightDetails.remove(index);
+      }
+    });
     _inflightDetails[index] = future;
     return future;
   }
@@ -1275,7 +1267,10 @@ class VideoFeedScreenState extends State<VideoFeedScreen>
       if (fresh.streams.isNotEmpty &&
           !fresh.countryBlocked &&
           !fresh.unavailable) {
-        _detailCache[index] = fresh;
+        if (mounted && index < _items.length &&
+            _items[index].viewkey == item.viewkey) {
+          _detailCache[index] = fresh;
+        }
         return fresh;
       }
       return fresh.browserPlaybackUrl?.isNotEmpty == true ? fresh : detail;

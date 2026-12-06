@@ -1467,24 +1467,28 @@ class _SearchFeedScreenState extends State<SearchFeedScreen>
     final url = item.url;
     // Home-screen prewarm may have fetched this detail already (same video
     // opened via a feed card earlier in the session).
-    final prewarmed = FeedDetailCache.take(url);
+    final prewarmed = item.episode == null && item.directUrl == null
+        ? FeedDetailCache.take(url)
+        : null;
     if (prewarmed != null) {
       _detailCache[index] = prewarmed;
       return Future.value(prewarmed);
     }
-    final future = _fetchDetail(url, item: item)
-        .then((d) {
-          _inflightDetails.remove(index);
-          if (mounted && index < _items.length && _items[index].url == url) {
-            _detailCache[index] = d;
-            _maybeExpandSeries(item, index);
-          }
-          return d;
-        })
-        .catchError((Object e) {
-          _inflightDetails.remove(index);
-          throw e;
-        });
+    late final Future<VideoDetail> future;
+    future = _fetchDetail(url, item: item).then((detail) {
+      if (mounted &&
+          identical(_inflightDetails[index], future) &&
+          index < _items.length &&
+          _items[index].viewkey == item.viewkey) {
+        _detailCache[index] = detail;
+        _maybeExpandSeries(item, index);
+      }
+      return detail;
+    }).whenComplete(() {
+      if (identical(_inflightDetails[index], future)) {
+        _inflightDetails.remove(index);
+      }
+    });
     _inflightDetails[index] = future;
     return future;
   }
@@ -1498,7 +1502,7 @@ class _SearchFeedScreenState extends State<SearchFeedScreen>
   ) async {
     if (detail.streams.isNotEmpty) return detail;
     if (detail.browserPlaybackUrl?.isNotEmpty != true) return detail;
-    if (!_browserOnlyRetried.add(item.url)) return detail;
+    if (!_browserOnlyRetried.add(item.viewkey)) return detail;
     try {
       final fresh = await _fetchDetail(
         item.url,
@@ -1507,7 +1511,10 @@ class _SearchFeedScreenState extends State<SearchFeedScreen>
       if (fresh.streams.isNotEmpty &&
           !fresh.countryBlocked &&
           !fresh.unavailable) {
-        _detailCache[index] = fresh;
+        if (mounted && index < _items.length &&
+            _items[index].viewkey == item.viewkey) {
+          _detailCache[index] = fresh;
+        }
         return fresh;
       }
       return fresh.browserPlaybackUrl?.isNotEmpty == true ? fresh : detail;

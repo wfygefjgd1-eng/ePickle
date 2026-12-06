@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -19,59 +18,42 @@ class WatchHistory extends ChangeNotifier {
   static const _kFileName = 'watch_history_v1.json';
   static const maxItems = 100;
 
+  WatchHistory({Future<Directory> Function()? supportDirectory})
+      : _supportDirectory = supportDirectory ?? getApplicationSupportDirectory;
+
+  final Future<Directory> Function() _supportDirectory;
+  Future<void>? _loading;
   final List<VideoItem> _items = [];
   bool _ready = false;
 
-  /// Serializes concurrent [_persist] calls so rapid record/remove sequences
-  /// cannot interleave writes.
-  Future<void> _writeTail = Future.value();
-
-  /// Resolved once after load; avoids re-issuing the platform call on every
-  /// record/remove/clear.
+  Future<void>? _writing;
+  bool _dirty = false;
   File? _file;
-
-  /// iOS backup-exclude 只执行一次：并发调用共享同一个 future，避免重复
-  /// 触碰平台求通道（Completer 即状态锁）。
-  Completer<void>? _backupExcludeOn;
-
-  Future<void> _ensureBackupExcluded(String path) async {
-    if (!Platform.isIOS) return;
-    final existing = _backupExcludeOn;
-    if (existing != null) return existing.future;
-    final completer = Completer<void>();
-    _backupExcludeOn = completer;
-    try {
-      await FileUtils.excludeFromBackup(path);
-      completer.complete();
-    } catch (_) {
-      // 失败时 completer 照常完成放行本次调用，但清空占位：下一次写入会
-      // 重新执行一次排除（重试由写入节奏驱动，不会自旋）。
-      _backupExcludeOn = null;
-      completer.complete();
-    }
-  }
 
   bool get ready => _ready;
 
   Future<File> _historyFile() async {
     final cached = _file;
     if (cached != null) return cached;
-    final dir = await getApplicationSupportDirectory();
+    final dir = await _supportDirectory();
     final f = File('${dir.path}/$_kFileName');
     _file = f;
     return f;
   }
 
-  Future<void> load() async {
+  Future<void> load() => _loading ??= _load();
+
+  Future<void> _load() async {
     try {
       final f = await _historyFile();
-      if (f.existsSync()) {
+      if (await f.exists()) {
+        if (Platform.isIOS) await FileUtils.excludeFromBackup(f.path);
         final raw = await f.readAsString();
         if (raw.isNotEmpty) {
           // 顶层必须是 List：合法 JSON 但顶层是 Map（并发写坏/外部改写）
           // 时强转会抛 TypeError 被外层吞掉，下一次 record() 就会用空列表
           // 覆盖文件、把整份历史清掉。类型不符则按空列表处理（循环空转，
-          // 后续 _ensureBackupExcluded/_ready 流程照常走）。
+          // 后续 _ready 流程照常走）。
           final decoded = jsonDecode(raw);
           final list = decoded is List ? decoded : const <dynamic>[];
           for (final e in list) {
@@ -96,14 +78,13 @@ class WatchHistory extends ChangeNotifier {
                 episodeTotal:
                     m['episodeTotal'] is int ? m['episodeTotal'] as int : null,
               ));
+              if (_items.length >= maxItems) break;
             } catch (_) {
               continue;
             }
           }
         }
       }
-      // iOS: mark the file excluded from iCloud backups once.
-      await _ensureBackupExcluded(f.path);
     } catch (_) {
       // Missing/corrupt file or unavailable storage → start empty.
     }
@@ -114,6 +95,7 @@ class WatchHistory extends ChangeNotifier {
   Future<void> record(VideoItem item) async {
     final url = item.url.trim();
     if (url.isEmpty) return;
+    if (!_ready) await load();
     final key = item.viewkey;
     _items.removeWhere((e) => e.viewkey == key ||
         (e.episode == item.episode && e.url.trim() == url));
@@ -138,14 +120,39 @@ class WatchHistory extends ChangeNotifier {
   }
 
   Future<void> clear() async {
-    if (_items.isEmpty) return;
-    _items.clear();
-    notifyListeners();
+    if (!_ready) await load();
+    if (_items.isNotEmpty) {
+      _items.clear();
+      notifyListeners();
+    }
     await _persist();
   }
 
   Future<void> _persist() {
-    final data = _items.map((e) {
+    _dirty = true;
+    return _writing ??= _flush();
+  }
+
+  Future<void> _flush() async {
+    try {
+      final file = await _historyFile();
+      final pending = File('${file.path}.pending');
+      do {
+        _dirty = false;
+        final data = _serialize();
+        await pending.writeAsString(jsonEncode(data), flush: true);
+        if (Platform.isIOS) await FileUtils.excludeFromBackup(pending.path);
+        await pending.rename(file.path);
+      } while (_dirty);
+    } on Exception {
+      // Storage can be unavailable. The next change retries the latest state.
+    } finally {
+      _writing = null;
+    }
+  }
+
+  List<Map<String, dynamic>> _serialize() {
+    return _items.map((e) {
       final m = <String, dynamic>{
         'url': e.url,
         'title': e.title,
@@ -156,16 +163,5 @@ class WatchHistory extends ChangeNotifier {
       if (e.episodeTotal != null) m['episodeTotal'] = e.episodeTotal;
       return m;
     }).toList();
-    _writeTail = _writeTail.then((_) async {
-      try {
-        final f = await _historyFile();
-        await f.writeAsString(jsonEncode(data), flush: true);
-        // iOS: keep sensitive history out of iCloud backups (once per session).
-        await _ensureBackupExcluded(f.path);
-      } catch (_) {
-        // Storage unavailable (e.g. unit tests) — nothing to do.
-      }
-    });
-    return _writeTail;
   }
 }

@@ -59,7 +59,6 @@ class MediaPrewarm with WidgetsBindingObserver {
   int _generation = 0;
 
   bool _enabled = false;
-  bool _observing = false;
   bool _appInForeground = true;
 
   bool get enabled => _enabled;
@@ -72,11 +71,9 @@ class MediaPrewarm with WidgetsBindingObserver {
       _appInForeground =
           WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed ||
               WidgetsBinding.instance.lifecycleState == null;
-      if (!_observing) {
-        WidgetsBinding.instance.addObserver(this);
-        _observing = true;
-      }
+      WidgetsBinding.instance.addObserver(this);
     } else {
+      WidgetsBinding.instance.removeObserver(this);
       disposeAll('激进预加载已关闭');
     }
   }
@@ -211,6 +208,7 @@ class MediaPrewarm with WidgetsBindingObserver {
 
   /// Release every warm decoder (toggle off / app backgrounded / adopted).
   void disposeAll(String reason) {
+    _generation++;
     if (_entries.isEmpty) return;
     assert(() {
       debugPrint('MediaPrewarm disposeAll: $reason (${_entries.length})');

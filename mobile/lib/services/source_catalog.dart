@@ -2638,9 +2638,33 @@ class SourceCatalog {
     chaturbate,
   ];
 
-  static SiteDef? byId(String id) {
-    for (final s in all) {
-      if (s.id == id) return s;
+  static final _byId = {for (final site in all) site.id: site};
+
+  static SiteDef? byId(String id) => _byId[id];
+
+  static final _videoByHost = _indexVideoHosts();
+
+  static Map<String, SiteDef> _indexVideoHosts() {
+    final result = <String, SiteDef>{};
+    for (final site in all.where((s) => s.kind == SiteKind.video)) {
+      for (final mirror in site.mirrors) {
+        final host = Uri.tryParse(mirror)?.host;
+        if (host != null && host.isNotEmpty) {
+          result.putIfAbsent(host, () => site);
+        }
+      }
+    }
+    return result;
+  }
+
+  static SiteDef? videoSiteForHost(String host) {
+    var suffix = host.toLowerCase();
+    while (suffix.isNotEmpty) {
+      final match = _videoByHost[suffix];
+      if (match != null) return match;
+      final dot = suffix.indexOf('.');
+      if (dot < 0) break;
+      suffix = suffix.substring(dot + 1);
     }
     return null;
   }

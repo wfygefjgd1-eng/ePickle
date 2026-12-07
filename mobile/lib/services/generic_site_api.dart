@@ -574,6 +574,16 @@ class GenericSiteApi {
     return remaining < _requestTimeout ? remaining : _requestTimeout;
   }
 
+  void _checkFangsungRegion(String url, String? html) {
+    final host = Uri.tryParse(url)?.host;
+    if (host != 'www.fangsung.com' && host != 'fangsung.com') return;
+    if (html != null &&
+        (html.contains('Error 403 • Region Restricted') ||
+            html.contains('本服务仅限部分亚洲国家及地区的用户访问'))) {
+      throw const _MirrorHttpException(403, 'FANGSUNG 限制当前地区访问，仅在部分亚洲地区提供服务');
+    }
+  }
+
   Future<String> _getHtml(
     String url, {
     Map<String, String>? headers,
@@ -655,6 +665,7 @@ class GenericSiteApi {
     }
     _storeCookies(_originOf(res.realUri.toString()), res.headers);
     final status = res.statusCode ?? 0;
+    _checkFangsungRegion(url, res.data);
     onStatus?.call(status);
     if (res.statusCode == 403 || res.statusCode == 404) {
       // 404 例外：若干聚合站（hot-sex-tube 等）把不存在的分类/搜索页
@@ -1063,6 +1074,7 @@ class GenericSiteApi {
             }
           },
         );
+        _checkFangsungRegion(url, html);
         final staticBlocked = _isBlockedHtml(html);
         final staticRejected = accept != null && !accept(html, base);
         // 原生渲染是最贵的操作（WebView 启动 + JS 质询自解 ≈ 5-10s）：
@@ -1077,7 +1089,10 @@ class GenericSiteApi {
             headers: headers,
             timeout: _requestBudget(deadline),
           );
-          if (rendered != null) html = rendered;
+          if (rendered != null) {
+            _checkFangsungRegion(url, rendered);
+            html = rendered;
+          }
         }
         if (_isBlockedHtml(html)) {
           // Cloudflare 质询的 JS 大约 5 秒后自解：第一次渲染拿到的往往还是

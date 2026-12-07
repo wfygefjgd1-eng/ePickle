@@ -263,6 +263,18 @@ void main() {
   });
 
   group('fangsung（自研 PHP + Plyr/HLS）', () {
+    for (final status in [403, 200]) {
+      test('地区限制页保留具体原因 (HTTP $status)', () async {
+        final dio = Dio()..httpClientAdapter = _MapAdapter({
+          'https://www.fangsung.com/a%E7%89%87/11/search/all?page=1':
+              '<div>Error 403 • Region Restricted</div>',
+        }, status: status);
+        await expectLater(
+          GenericSiteApi(dio: dio).fetchFeed(fangsung, tagId: 'new'),
+          throwsA(predicate((e) => e.toString().contains('限制当前地区访问'))),
+        );
+      });
+    }
     test('列表：col-md-3 包裹卡（<a> 在前、alt 标题、data-src 缩略图）', () async {
       const html = '''
         <div class="row">
@@ -389,7 +401,9 @@ void main() {
 }
 
 class _MapAdapter implements HttpClientAdapter {
-  _MapAdapter(this.fixtures);
+  _MapAdapter(this.fixtures, {this.status = 200});
+
+  final int status;
 
   final Map<String, String> fixtures;
 
@@ -405,7 +419,7 @@ class _MapAdapter implements HttpClientAdapter {
     }
     return ResponseBody.fromString(
       body,
-      200,
+      status,
       headers: const {
         'content-type': ['text/html; charset=utf-8'],
       },

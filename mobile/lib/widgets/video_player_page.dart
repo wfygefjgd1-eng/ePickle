@@ -337,7 +337,7 @@ class _VideoPlayerPageState extends State<VideoPlayerPage> {
             ),
           if (widget.pageLoading)
             const Center(
-              child: CircularProgressIndicator(color: Color(0xFFFF6B35)),
+              child: CircularProgressIndicator(),
             ),
         ],
       ),
@@ -381,7 +381,7 @@ class _VideoPlayerPageState extends State<VideoPlayerPage> {
                 ),
               if (i == widget.currentIndex && widget.pageLoading)
                 const Center(
-                  child: CircularProgressIndicator(color: Color(0xFFFF6B35)),
+                  child: CircularProgressIndicator(),
                 ),
             ],
           ),

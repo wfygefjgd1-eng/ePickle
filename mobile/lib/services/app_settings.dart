@@ -5,6 +5,17 @@ import '../utils/http_client.dart';
 
 /// Lightweight user prefs.
 class AppSettings extends ChangeNotifier {
+  static const _classicKey = 'classic_theme';
+  bool _classic = false;
+  bool get classicTheme => _classic;
+
+  Future<void> setClassicTheme(bool value) => _setBool(
+    _classicKey,
+    value,
+    current: _classic,
+    apply: (next) => _classic = next,
+  );
+
   static const _kSkipIntro = 'skip_intro_10s';
   static const _kSkipIntroMinSec = 'skip_intro_min_sec';
   static const _kSkipTier1At = 'skip_tier1_at';
@@ -103,6 +114,7 @@ class AppSettings extends ChangeNotifier {
   Future<void> load() async {
     try {
       final p = await SharedPreferences.getInstance();
+      _classic = p.getBool(_classicKey) ?? false;
       _skipIntro = p.getBool(_kSkipIntro) ?? true;
       _muted = p.getBool(_kMuted) ?? false;
       _qualityCap = p.getInt(_kQualityCap) ?? 0;

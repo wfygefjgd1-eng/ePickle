@@ -88,7 +88,8 @@ void main() {
         items.first.thumb,
         'https://23.225.11.173:8443/images/2026/11/27/e4594b796b59c8e5e79019d06b4e0cfd.jpg',
       );
-      expect(items.first.duration, '11-27');
+      expect(items.first.duration, '-');
+      expect(items.first.badge, '发布 11-27');
     });
 
     test('列表（WAP 模板）：video-item 卡（移动 UA 实测 2026-11-28）', () async {
@@ -113,8 +114,9 @@ void main() {
         items.first.thumb,
         'https://23.225.11.173:8443/images/2026/11/27/e4594b796b59c8e5e79019d06b4e0cfd.jpg',
       );
-      expect(items.first.duration, '11-27');
-      expect(items[1].duration, '11-26');
+      expect(items.first.duration, '-');
+      expect(items.first.badge, '发布 11-27');
+      expect(items[1].badge, '发布 11-26');
     });
 
     test('详情：player_aaaa encrypt=0 明文 m3u8', () async {

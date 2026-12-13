@@ -1,5 +1,6 @@
 library;
 
+import 'package:flutter/cupertino.dart' show CupertinoSlidingSegmentedControl;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:package_info_plus/package_info_plus.dart';
@@ -38,7 +39,9 @@ Future<void> showPlayerSettingsSheet(
         child: Padding(
           padding: const EdgeInsets.fromLTRB(8, 8, 8, 16),
           child: Consumer2<AppSettings, LayoutSettings>(
-            builder: (_, settings, layout, __) {
+            builder: (sheetContext, settings, layout, __) {
+              final accent = Theme.of(sheetContext).colorScheme.primary;
+              final thumb = settings.classicTheme ? accent : Colors.white;
               final heights = <int>{
                 0,
                 ...(qualityHeights ?? const [360, 480, 720, 1080]),
@@ -104,6 +107,19 @@ Future<void> showPlayerSettingsSheet(
                       ),
                       _GroupCard(
                         children: [
+                          ListTile(
+                            title: const Text('外观主题'),
+                            trailing: CupertinoSlidingSegmentedControl<bool>(
+                              groupValue: settings.classicTheme,
+                              children: const {
+                                false: Padding(padding: EdgeInsets.symmetric(horizontal: 8), child: Text('深空蓝')),
+                                true: Padding(padding: EdgeInsets.symmetric(horizontal: 8), child: Text('经典橙')),
+                              },
+                              onValueChanged: (value) {
+                                if (value != null) settings.setClassicTheme(value);
+                              },
+                            ),
+                          ),
                           _SkipIntroGroup(settings: settings),
                           SwitchListTile(
                             title: const Text(
@@ -117,7 +133,7 @@ Future<void> showPlayerSettingsSheet(
                                 fontSize: 12,
                               ),
                             ),
-                            activeThumbColor: const Color(0xFFFF6B35),
+                            activeThumbColor: thumb,
                             value: settings.autoRotate,
                             onChanged: settings.setAutoRotate,
                           ),
@@ -133,7 +149,7 @@ Future<void> showPlayerSettingsSheet(
                                 fontSize: 12,
                               ),
                             ),
-                            activeThumbColor: const Color(0xFFFF6B35),
+                            activeThumbColor: thumb,
                             value: settings.autoLowerOnStall,
                             onChanged: settings.setAutoLowerOnStall,
                           ),
@@ -169,9 +185,9 @@ Future<void> showPlayerSettingsSheet(
                                     style: const TextStyle(color: Colors.white),
                                   ),
                                   trailing: settings.qualityCap == h
-                                      ? const Icon(
+                                      ? Icon(
                                           Icons.check,
-                                          color: Color(0xFFFF6B35),
+                                          color: accent,
                                         )
                                       : null,
                                   onTap: () async {
@@ -187,37 +203,37 @@ Future<void> showPlayerSettingsSheet(
                         _GroupCard(
                           children: [
                             _GroupExpansion(
-                              title: const Row(
+                              title: Row(
                                 children: [
-                                  Text(
+                                  const Text(
                                     '按钮显示',
                                     style: TextStyle(
                                       color: Colors.white70,
                                       fontSize: 13,
                                     ),
                                   ),
-                                  Spacer(),
+                                  const Spacer(),
                                   Icon(
                                     Icons.arrow_back,
-                                    color: Color(0xFFFF6B35),
+                                    color: accent,
                                     size: 17,
                                   ),
-                                  SizedBox(width: 6),
+                                  const SizedBox(width: 6),
                                   Icon(
                                     Icons.fullscreen,
-                                    color: Color(0xFFFF6B35),
+                                    color: accent,
                                     size: 17,
                                   ),
-                                  SizedBox(width: 6),
+                                  const SizedBox(width: 6),
                                   Icon(
                                     Icons.volume_up,
-                                    color: Color(0xFFFF6B35),
+                                    color: accent,
                                     size: 17,
                                   ),
-                                  SizedBox(width: 6),
+                                  const SizedBox(width: 6),
                                   Forward45Icon(
                                     size: 17,
-                                    color: Color(0xFFFF6B35),
+                                    color: accent,
                                   ),
                                 ],
                               ),
@@ -239,7 +255,7 @@ Future<void> showPlayerSettingsSheet(
                                       fontSize: 12,
                                     ),
                                   ),
-                                  activeThumbColor: const Color(0xFFFF6B35),
+                                  activeThumbColor: thumb,
                                   value: settings.showSiteBackButton,
                                   onChanged: settings.setShowSiteBackButton,
                                 ),
@@ -260,7 +276,7 @@ Future<void> showPlayerSettingsSheet(
                                       fontSize: 12,
                                     ),
                                   ),
-                                  activeThumbColor: const Color(0xFFFF6B35),
+                                  activeThumbColor: thumb,
                                   value: settings.showSearchBackButton,
                                   onChanged: settings.setShowSearchBackButton,
                                 ),
@@ -281,7 +297,7 @@ Future<void> showPlayerSettingsSheet(
                                       fontSize: 12,
                                     ),
                                   ),
-                                  activeThumbColor: const Color(0xFFFF6B35),
+                                  activeThumbColor: thumb,
                                   value: settings.showFullscreenButton,
                                   onChanged: settings.setShowFullscreenButton,
                                 ),
@@ -302,7 +318,7 @@ Future<void> showPlayerSettingsSheet(
                                       fontSize: 12,
                                     ),
                                   ),
-                                  activeThumbColor: const Color(0xFFFF6B35),
+                                  activeThumbColor: thumb,
                                   value: settings.showMuteButton,
                                   onChanged: settings.setShowMuteButton,
                                 ),
@@ -323,7 +339,7 @@ Future<void> showPlayerSettingsSheet(
                                       fontSize: 12,
                                     ),
                                   ),
-                                  activeThumbColor: const Color(0xFFFF6B35),
+                                  activeThumbColor: thumb,
                                   value: settings.showFastForwardButton,
                                   onChanged: settings.setShowFastForwardButton,
                                 ),
@@ -335,9 +351,9 @@ Future<void> showPlayerSettingsSheet(
                       _GroupCard(
                         children: [
                           ListTile(
-                            leading: const Icon(
+                            leading: Icon(
                               Icons.add_link,
-                              color: Color(0xFFFF6B35),
+                              color: accent,
                             ),
                             title: const Text(
                               '添加网站',
@@ -357,9 +373,9 @@ Future<void> showPlayerSettingsSheet(
                             onTap: () => _showAddSiteDialog(ctx, layout),
                           ),
                           ListTile(
-                            leading: const Icon(
+                            leading: Icon(
                               Icons.visibility_off_outlined,
-                              color: Color(0xFFFF6B35),
+                              color: accent,
                             ),
                             title: const Text(
                               '隐藏网站',
@@ -394,7 +410,7 @@ Future<void> showPlayerSettingsSheet(
                                 fontSize: 12,
                               ),
                             ),
-                            activeThumbColor: const Color(0xFFFF6B35),
+                            activeThumbColor: thumb,
                             value: settings.manualMirrorEnabled,
                             onChanged: settings.setManualMirrorEnabled,
                           ),
@@ -411,7 +427,7 @@ Future<void> showPlayerSettingsSheet(
                               ),
                             ),
                             isThreeLine: true,
-                            activeThumbColor: const Color(0xFFFF6B35),
+                            activeThumbColor: thumb,
                             value: settings.aggressivePrewarm,
                             onChanged: settings.setAggressivePrewarm,
                           ),
@@ -427,9 +443,9 @@ Future<void> showPlayerSettingsSheet(
                                 fontSize: 12,
                               ),
                             ),
-                            trailing: const Icon(
+                            trailing: Icon(
                               Icons.restart_alt,
-                              color: Color(0xFFFF6B35),
+                              color: accent,
                             ),
                             onTap: () async {
                               final ok =
@@ -529,9 +545,9 @@ Future<void> showPlayerSettingsSheet(
                                   fontSize: 12,
                                 ),
                               ),
-                              trailing: const Icon(
+                              trailing: Icon(
                                 Icons.edit_location_alt,
-                                color: Color(0xFFFF6B35),
+                                color: accent,
                               ),
                               onTap: () =>
                                   _showHuangguoDomainDialog(ctx, settings),
@@ -552,9 +568,9 @@ Future<void> showPlayerSettingsSheet(
                                 fontSize: 12,
                               ),
                             ),
-                            trailing: const Icon(
+                            trailing: Icon(
                               Icons.cleaning_services,
-                              color: Color(0xFFFF6B35),
+                              color: accent,
                             ),
                             onTap: () async {
                               final ok =

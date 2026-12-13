@@ -166,8 +166,9 @@ class _SiteTagDirectoryPageState extends State<SiteTagDirectoryPage> {
         isCurrent: () => mounted && generation == _generation,
       );
       if (!mounted || generation != _generation) return;
-      if (!translated.asMap().entries.any((entry) =>
-          entry.value.isNotEmpty && entry.value != titles[entry.key])) {
+      if (!translated.asMap().entries.any(
+        (entry) => entry.value.isNotEmpty && entry.value != titles[entry.key],
+      )) {
         return;
       }
       setState(() {
@@ -211,13 +212,81 @@ class _SiteTagDirectoryPageState extends State<SiteTagDirectoryPage> {
         _ => SearchSource.generic,
       };
 
+  Future<void> _chooseTag() async {
+    var query = '';
+    final selected = await showModalBottomSheet<SiteTag>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (sheet) => Padding(
+        padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(sheet).bottom),
+        child: FractionallySizedBox(
+          heightFactor: .74,
+          child: StatefulBuilder(
+            builder: (context, update) {
+              final tags = _tags
+                  .where(
+                    (tag) =>
+                        tag.label.toLowerCase().contains(query) ||
+                        tag.id.toLowerCase().contains(query),
+                  )
+                  .toList();
+              return Column(
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    child: TextField(
+                      onChanged: (value) =>
+                          update(() => query = value.trim().toLowerCase()),
+                      decoration: const InputDecoration(
+                        prefixIcon: Icon(Icons.search),
+                        hintText: '搜索标签',
+                        filled: true,
+                        border: OutlineInputBorder(
+                          borderSide: BorderSide.none,
+                          borderRadius: BorderRadius.all(Radius.circular(14)),
+                        ),
+                      ),
+                    ),
+                  ),
+                  Expanded(
+                    child: tags.isEmpty
+                        ? const Center(child: Text('没有匹配的标签'))
+                        : ListView.builder(
+                            itemCount: tags.length,
+                            itemBuilder: (_, i) => ListTile(
+                              leading: Icon(tags[i].icon),
+                              title: Text(tags[i].label),
+                              trailing: tags[i].id == _selected?.id
+                                  ? const Icon(Icons.check)
+                                  : null,
+                              onTap: () => Navigator.pop(sheet, tags[i]),
+                            ),
+                          ),
+                  ),
+                ],
+              );
+            },
+          ),
+        ),
+      ),
+    );
+    if (!mounted || selected == null || selected.id == _selected?.id) return;
+    await _select(selected);
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: const Color(0xFF121212),
+      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
       appBar: AppBar(
         automaticallyImplyLeading: true,
         actions: [
+          IconButton(
+            tooltip: '搜索标签',
+            onPressed: _chooseTag,
+            icon: const Icon(Icons.search),
+          ),
           IconButton(
             icon: const Icon(Icons.language),
             tooltip: '切换域名',
@@ -236,9 +305,49 @@ class _SiteTagDirectoryPageState extends State<SiteTagDirectoryPage> {
       // （v2.8.26 恢复：v2.8.20 曾把窄屏改成顶部横排，用户要求改回。）
       body: Row(
         children: [
-          SizedBox(width: 92, child: _buildTagRail()),
+          SizedBox(
+            width: (MediaQuery.sizeOf(context).width * .23).clamp(78.0, 128.0),
+            child: _buildTagRail(),
+          ),
           const VerticalDivider(width: 1, color: Colors.white10),
-          Expanded(child: _buildResults()),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (_selected != null)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(14, 12, 12, 6),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            _selected!.label,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 20,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ),
+                        if (_items.isNotEmpty)
+                          Text(
+                            '${_items.length} 条',
+                            style: const TextStyle(color: Colors.white60),
+                          ),
+                        IconButton(
+                          tooltip: '刷新',
+                          onPressed: _loading
+                              ? null
+                              : () => _select(_selected!),
+                          icon: const Icon(Icons.refresh_rounded, size: 20),
+                        ),
+                      ],
+                    ),
+                  ),
+                Expanded(child: _buildResults()),
+              ],
+            ),
+          ),
         ],
       ),
     );
@@ -256,17 +365,21 @@ class _SiteTagDirectoryPageState extends State<SiteTagDirectoryPage> {
     itemBuilder: (_, i) {
       final tag = _tags[i];
       final selected = tag.id == _selected?.id;
+      final accent = Theme.of(context).colorScheme.primary;
       return InkWell(
         borderRadius: BorderRadius.circular(12),
-        onTap: () => _select(tag),
+        onTap: selected && _error == null ? null : () => _select(tag),
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 160),
-          height: 62,
+          constraints: const BoxConstraints(minHeight: 54),
+          padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 8),
           decoration: BoxDecoration(
-            color: selected ? const Color(0x33FF6B35) : const Color(0xFF242424),
+            color: selected ? accent.withValues(alpha: .2) : Colors.transparent,
             borderRadius: BorderRadius.circular(12),
             border: Border.all(
-              color: selected ? const Color(0xFFFF6B35) : Colors.white10,
+              color: selected
+                  ? accent.withValues(alpha: .55)
+                  : Colors.transparent,
             ),
           ),
           child: Column(
@@ -275,10 +388,20 @@ class _SiteTagDirectoryPageState extends State<SiteTagDirectoryPage> {
               Icon(
                 selected ? tag.iconSelected : tag.icon,
                 size: 21,
-                color: selected ? const Color(0xFFFF6B35) : Colors.white70,
+                color: selected ? accent : Colors.white60,
               ),
               const SizedBox(height: 3),
-              _buildTagLabel(tag),
+              Text(
+                tag.label,
+                maxLines: 2,
+                textAlign: TextAlign.center,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 12,
+                  color: selected ? accent : Colors.white70,
+                  fontWeight: selected ? FontWeight.w600 : FontWeight.normal,
+                ),
+              ),
             ],
           ),
         ),
@@ -286,18 +409,9 @@ class _SiteTagDirectoryPageState extends State<SiteTagDirectoryPage> {
     },
   );
 
-  Widget _buildTagLabel(SiteTag tag) => Text(
-    tag.label,
-    maxLines: 1,
-    overflow: TextOverflow.ellipsis,
-    style: const TextStyle(color: Colors.white, fontSize: 11),
-  );
-
   Widget _buildResults() {
     if (_loading) {
-      return const Center(
-        child: CircularProgressIndicator(color: Color(0xFFFF6B35)),
-      );
+      return const Center(child: CircularProgressIndicator());
     }
     if (_error != null) {
       return Center(
@@ -322,7 +436,7 @@ class _SiteTagDirectoryPageState extends State<SiteTagDirectoryPage> {
                 icon: const Icon(Icons.refresh, size: 18),
                 label: const Text('\u91cd\u8bd5'),
                 style: FilledButton.styleFrom(
-                  backgroundColor: const Color(0xFFFF6B35),
+                  backgroundColor: Theme.of(context).colorScheme.primary,
                   foregroundColor: Colors.white,
                 ),
               ),
@@ -351,9 +465,7 @@ class _SiteTagDirectoryPageState extends State<SiteTagDirectoryPage> {
           if (_loadingMore) {
             return const Padding(
               padding: EdgeInsets.all(18),
-              child: Center(
-                child: CircularProgressIndicator(color: Color(0xFFFF6B35)),
-              ),
+              child: Center(child: CircularProgressIndicator()),
             );
           }
           return Padding(

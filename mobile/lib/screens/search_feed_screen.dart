@@ -2352,9 +2352,7 @@ class _SearchFeedScreenState extends State<SearchFeedScreen>
                               ),
                             if (_pageLoading)
                               const Center(
-                                child: CircularProgressIndicator(
-                                  color: Color(0xFFFF6B35),
-                                ),
+                                child: CircularProgressIndicator(),
                               ),
                           ],
                         ),
@@ -2416,9 +2414,7 @@ class _SearchFeedScreenState extends State<SearchFeedScreen>
                               ),
                             if (i == _index && _pageLoading)
                               const Center(
-                                child: CircularProgressIndicator(
-                                  color: Color(0xFFFF6B35),
-                                ),
+                                child: CircularProgressIndicator(),
                               ),
                           ],
                         ),

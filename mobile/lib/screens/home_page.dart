@@ -373,7 +373,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         ),
         actions: [
           IconButton(
-            icon: const Icon(Icons.settings),
+            icon: const Icon(Icons.settings_outlined),
             onPressed: _openSettings,
           ),
         ],
@@ -401,9 +401,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                           onDelete: () => _removeSite(s),
                           subtitle: s.custom
                               ? '用户添加'
-                              : (s.mirrors.length > 1
-                                    ? '${s.mirrors.length} 个域名'
-                                    : null),
+                              : s.id == 'huangguo'
+                                  ? '短剧 · 分集播放'
+                                  : '${s.directoryTags.length} 个标签 · ${s.mirrors.length} 个域名',
                           down: MirrorRanker.instance.isSiteDown(s),
                           onLongPress: () => _showMirrorOverrideDialog(s),
                         ),
@@ -462,7 +462,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     final saved = await showDialog<bool>(
       context: context,
       builder: (dctx) => AlertDialog(
-        backgroundColor: const Color(0xFF2A2A2A),
+        backgroundColor: Theme.of(context).cardColor,
         title: Text(
           '更换 ${site.name} 域名',
           style: const TextStyle(color: Colors.white),
@@ -578,7 +578,7 @@ class _HomeSearchBar extends StatelessWidget {
                   hintText: '搜索全部已启用网站',
                   hintStyle: const TextStyle(color: Colors.white38),
                   filled: true,
-                  fillColor: const Color(0xFF2A2A2A),
+                  fillColor: Theme.of(context).cardColor,
                   isDense: true,
                   border: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(24),
@@ -599,7 +599,7 @@ class _HomeSearchBar extends StatelessWidget {
             const SizedBox(width: 8),
             FilledButton(
               style: FilledButton.styleFrom(
-                backgroundColor: const Color(0xFFFF6B35),
+                backgroundColor: Theme.of(context).colorScheme.primary,
                 padding: const EdgeInsets.symmetric(
                   horizontal: 18,
                   vertical: 12,
@@ -643,7 +643,7 @@ class _SwipeSiteTile extends StatelessWidget {
     final effectiveSubtitle = down ? '域名异常，长按卡片可更换域名' : subtitle;
     final tile = RepaintBoundary(
       child: Card(
-        color: down ? const Color(0xFF161616) : const Color(0xFF2A2A2A),
+        color: down ? const Color(0xFF161616) : Theme.of(context).cardColor,
         margin: const EdgeInsets.only(bottom: 6),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
         child: SizedBox(
@@ -660,6 +660,7 @@ class _SwipeSiteTile extends StatelessWidget {
                 style: TextStyle(
                   color: down ? Colors.white54 : Colors.white,
                   fontSize: 16,
+                  fontWeight: FontWeight.w600,
                 ),
               ),
               subtitle: effectiveSubtitle == null
@@ -713,7 +714,7 @@ class _SwipeSiteTile extends StatelessWidget {
         return await showDialog<bool>(
               context: context,
               builder: (ctx) => AlertDialog(
-                backgroundColor: const Color(0xFF2A2A2A),
+                backgroundColor: Theme.of(context).cardColor,
                 title: Text(
                   '移除 ${site.name}？',
                   style: const TextStyle(color: Colors.white),
@@ -761,7 +762,7 @@ class _SiteFoldTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Card(
-      color: const Color(0xFF2A2A2A),
+      color: Theme.of(context).cardColor,
       margin: const EdgeInsets.only(bottom: 6),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
       child: SizedBox(

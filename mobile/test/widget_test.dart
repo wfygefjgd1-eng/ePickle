@@ -1,4 +1,4 @@
-﻿import 'package:flutter/material.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:epickle/app_player.dart';
 import 'package:epickle/services/app_settings.dart';
@@ -7,6 +7,17 @@ import 'package:epickle/services/watch_history.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
+  test('appearance defaults to blue and remembers the classic theme', () async {
+    SharedPreferences.setMockInitialValues({});
+    final settings = AppSettings();
+    await settings.load();
+    expect(settings.classicTheme, isFalse);
+    await settings.setClassicTheme(true);
+    final restored = AppSettings();
+    await restored.load();
+    expect(restored.classicTheme, isTrue);
+  });
+
   testWidgets('Player app builds', (WidgetTester tester) async {
     SharedPreferences.setMockInitialValues({});
     final settings = AppSettings();
@@ -17,6 +28,22 @@ void main() {
     );
     await tester.pump();
     expect(find.byType(MaterialApp), findsOneWidget);
+    final app = find.byType(MaterialApp);
+    expect(
+      tester.widget<MaterialApp>(app).theme!.colorScheme.primary,
+      const Color(0xFF409CFF),
+    );
+    await tester.tap(find.byIcon(Icons.settings_outlined));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('经典橙'));
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<MaterialApp>(app).theme!.colorScheme.primary,
+      const Color(0xFFFF6B35),
+    );
+    // Let the mirror ranking debounce finish after home prefetch stops.
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(seconds: 2));
   });
 
   testWidgets('Home search field stays above the iOS keyboard', (

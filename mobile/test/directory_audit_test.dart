@@ -13,7 +13,18 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   SharedPreferences.setMockInitialValues({});
   final enabled = Platform.environment['DIRECTORY_AUDIT'] == '1';
-  if (enabled) HttpOverrides.global = null;
+  if (enabled) {
+    HttpOverrides.global = null;
+    final proxy = Uri.tryParse(Platform.environment['HTTPS_PROXY'] ?? '');
+    if (proxy != null && proxy.scheme == 'http' && proxy.host.isNotEmpty) {
+      AppHttpClient.applyProxyConfig(
+        enabled: true,
+        host: proxy.host,
+        port: proxy.port,
+        type: 'http',
+      );
+    }
+  }
   test(
     'audit every category through the same loader as the directory',
     () async {
@@ -31,8 +42,10 @@ void main() {
       final sites = SourceCatalog.all.where(
         (site) => selected.isEmpty || selected.contains(site.id),
       );
-      final jobs = <Future<void> Function()>[];
+      final queues = <List<Future<void> Function()>>[];
       for (final site in sites) {
+        final jobs = <Future<void> Function()>[];
+        queues.add(jobs);
         final api = SiteTagFeed();
         for (final tag in site.directoryTags) {
           jobs.add(() async {
@@ -51,7 +64,25 @@ void main() {
               );
               result['status'] = items.isEmpty ? 'empty' : 'ok';
               result['count'] = items.length;
-              if (items.isNotEmpty) result['sample'] = items.first.url;
+              result['titles'] = items
+                  .where((v) => v.title.trim().isNotEmpty)
+                  .length;
+              result['thumbnails'] = items
+                  .where((v) => v.thumb?.isNotEmpty == true)
+                  .length;
+              result['durations'] = items
+                  .where(
+                    (v) => RegExp(
+                      r'^\d+(:\d{2}){1,2}$|^\d+\s*min$',
+                    ).hasMatch(v.duration),
+                  )
+                  .length;
+              result['unique'] = items.map((v) => v.viewkey).toSet().length;
+              if (items.isNotEmpty) {
+                result['sample'] = items.first.url;
+                result['thumbnail'] = items.first.thumb;
+                result['durationSample'] = items.first.duration;
+              }
             } catch (error) {
               result['status'] = 'error';
               result['error'] = error.toString();
@@ -117,10 +148,14 @@ void main() {
           dio.close(force: true);
         });
       }
-      // Four requests at a time avoids flooding upstream servers or the proxy.
-      for (var offset = 0; offset < jobs.length; offset += 4) {
-        await Future.wait(jobs.skip(offset).take(4).map((job) => job()));
-      }
+      // Keep each site sequential while allowing independent hosts to progress.
+      await Future.wait(
+        queues.map((jobs) async {
+          for (final job in jobs) {
+            await job();
+          }
+        }),
+      );
       final rows = report
           .readAsLinesSync()
           .map((line) => jsonDecode(line) as Map)

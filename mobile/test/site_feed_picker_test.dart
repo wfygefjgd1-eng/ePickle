@@ -14,6 +14,18 @@ import 'package:epickle/services/mirror_ranker.dart';
 import 'package:epickle/services/source_catalog.dart';
 
 void main() {
+  test('all built-in directories have unique keys and readable labels', () {
+    for (final site in SourceCatalog.all) {
+      final tags = site.directoryTags;
+      expect(tags, isNotEmpty, reason: site.id);
+      expect(
+        tags.map((tag) => tag.id).toSet(),
+        hasLength(tags.length),
+        reason: site.id,
+      );
+      expect(tags.every((tag) => tag.label.trim().isNotEmpty), isTrue);
+    }
+  });
   testWidgets(
     'directory consumes first-page prewarm and continues with page two',
     (tester) async {
@@ -93,6 +105,17 @@ void main() {
       expect(find.byType(NavigationBar), findsNothing);
       expect(find.byType(NavigationDestination), findsNothing);
       expect(find.text(site.directoryTags.first.label), findsWidgets);
+      await tester.tap(find.byTooltip('搜索标签'));
+      await tester.pump(const Duration(milliseconds: 450));
+      await tester.enterText(
+        find.byType(TextField),
+        site.directoryTags.last.label,
+      );
+      await tester.pump();
+      expect(find.text(site.directoryTags.last.label), findsWidgets);
+      tester.state<NavigatorState>(find.byType(Navigator)).pop();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
       await tester.tap(find.byTooltip('切换域名'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));

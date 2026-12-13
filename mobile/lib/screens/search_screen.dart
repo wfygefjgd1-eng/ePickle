@@ -387,7 +387,7 @@ class _SearchScreenState extends State<SearchScreen> {
                     const SizedBox(width: 8),
                     IconButton.filled(
                       style: IconButton.styleFrom(
-                        backgroundColor: const Color(0xFFFF6B35),
+                        backgroundColor: Theme.of(context).colorScheme.primary,
                         foregroundColor: Colors.white,
                         minimumSize: const Size(48, 48),
                       ),
@@ -436,7 +436,7 @@ class _SearchScreenState extends State<SearchScreen> {
                 ),
                 decoration: BoxDecoration(
                   color: selected
-                      ? const Color(0x22FF6B35)
+                      ? Theme.of(context).colorScheme.primary.withValues(alpha: .16)
                       : Colors.transparent,
                   borderRadius: horizontal ? BorderRadius.circular(8) : null,
                 ),
@@ -479,7 +479,7 @@ class _SearchScreenState extends State<SearchScreen> {
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
           style: TextStyle(
-            color: selected ? const Color(0xFFFF6B35) : Colors.white70,
+            color: selected ? Theme.of(context).colorScheme.primary : Colors.white70,
             fontSize: 11,
             fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
           ),
@@ -491,7 +491,6 @@ class _SearchScreenState extends State<SearchScreen> {
             height: 10,
             child: CircularProgressIndicator(
               strokeWidth: 1.5,
-              color: Color(0xFFFF6B35),
             ),
           )
         else if (count > 0)
@@ -518,7 +517,7 @@ class _SearchScreenState extends State<SearchScreen> {
     }
     if (loading && items.isEmpty) {
       return const Center(
-        child: CircularProgressIndicator(color: Color(0xFFFF6B35)),
+        child: CircularProgressIndicator(),
       );
     }
     if (err != null && items.isEmpty) {
@@ -536,7 +535,7 @@ class _SearchScreenState extends State<SearchScreen> {
               const SizedBox(height: 12),
               FilledButton(
                 style: FilledButton.styleFrom(
-                  backgroundColor: const Color(0xFFFF6B35),
+                  backgroundColor: Theme.of(context).colorScheme.primary,
                 ),
                 onPressed: () {
                   final q = _queryBySite[site.id];
@@ -581,7 +580,6 @@ class _SearchScreenState extends State<SearchScreen> {
                         width: 24,
                         height: 24,
                         child: CircularProgressIndicator(
-                          color: Color(0xFFFF6B35),
                           strokeWidth: 2,
                         ),
                       )

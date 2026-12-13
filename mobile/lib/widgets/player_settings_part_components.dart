@@ -20,7 +20,7 @@ class _GroupCard extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           for (var i = 0; i < children.length; i++) ...[
-            children[i],
+            Material(type: MaterialType.transparency, child: children[i]),
             if (i < children.length - 1)
               const Divider(
                 height: 0.5,

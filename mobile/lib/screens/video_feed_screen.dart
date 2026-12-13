@@ -2647,7 +2647,7 @@ class VideoFeedScreenState extends State<VideoFeedScreen>
       return const Scaffold(
         backgroundColor: Colors.black,
         body: Center(
-          child: CircularProgressIndicator(color: Color(0xFFFF6B35)),
+          child: CircularProgressIndicator(),
         ),
       );
     }
@@ -2672,7 +2672,7 @@ class VideoFeedScreenState extends State<VideoFeedScreen>
                 const SizedBox(height: 16),
                 FilledButton(
                   style: FilledButton.styleFrom(
-                    backgroundColor: const Color(0xFFFF6B35),
+                    backgroundColor: Theme.of(context).colorScheme.primary,
                   ),
                   onPressed: () {
                     setState(() {

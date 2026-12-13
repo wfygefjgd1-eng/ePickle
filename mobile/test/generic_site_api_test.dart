@@ -623,6 +623,19 @@ void main() {
     );
   });
 
+  test('publication time and related clips are not player duration', () async {
+    const url = 'https://fixture.test/watch/date';
+    final dio = Dio()..httpClientAdapter = _FixtureAdapter({
+      url: _FixtureResponse(_html('''
+        <time datetime="2026-12-12T17:40:35Z">Yesterday</time>
+        <video src="https://cdn.fixture.test/full.mp4"></video>
+        <aside>Related video 15:38</aside>
+      ''')),
+    });
+    final detail = await GenericSiteApi(dio: dio).getVideoDetail(site, url);
+    expect(detail.durationSec, 0);
+  });
+
   test('parses ISO 8601 video duration metadata', () async {
     const pageUrl = 'https://fixture.test/watch/long';
     final dio = Dio();

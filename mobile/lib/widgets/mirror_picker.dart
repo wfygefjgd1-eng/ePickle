@@ -105,7 +105,7 @@ Future<void> showMirrorPickerSheet(BuildContext context, SiteDef site) async {
                                   : Icons.radio_button_unchecked,
                               size: 18,
                               color: currentManual == null
-                                  ? const Color(0xFFFF6B35)
+                                  ? Theme.of(context).colorScheme.primary
                                   : Colors.white30,
                             ),
                             const SizedBox(width: 10),
@@ -145,7 +145,7 @@ Future<void> showMirrorPickerSheet(BuildContext context, SiteDef site) async {
                               ),
                               decoration: BoxDecoration(
                                 color: active
-                                    ? const Color(0x33FF6B35)
+                                    ? Theme.of(context).colorScheme.primary.withValues(alpha: .2)
                                     : const Color(0xFF2A2A2A),
                                 borderRadius: BorderRadius.circular(14),
                               ),
@@ -157,7 +157,7 @@ Future<void> showMirrorPickerSheet(BuildContext context, SiteDef site) async {
                                         : Icons.radio_button_unchecked,
                                     size: 16,
                                     color: active
-                                        ? const Color(0xFFFF6B35)
+                                        ? Theme.of(context).colorScheme.primary
                                         : Colors.white38,
                                   ),
                                   const SizedBox(width: 10),

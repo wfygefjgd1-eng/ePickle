@@ -53,7 +53,6 @@ class GenericSiteApi {
   static final _reSpankPlay = RegExp(r'/[a-z0-9]{4,12}/play/');
   static final _reYoupornId = RegExp(r'/\d{5,}');
   static final _reRedtubeBare = RegExp(r'^/\d{6,}$');
-  static final _reRedtubeId = RegExp(r'/\d{6,}');
   // TNAFlix 详情页固定以 /video{数字ID} 结尾；旧规则 /[^/]+/\d+ 会把
   // /featured/2 这类分页链接当成视频卡，播放时自然找不到媒体地址。
   static final _reTnaflixPair = RegExp(r'/video\d+', caseSensitive: false);
@@ -1075,6 +1074,11 @@ class GenericSiteApi {
           },
         );
         _checkFangsungRegion(url, html);
+        final parser = site.parserId ?? site.id;
+        if ((parser == 'redtube' && html.contains('demand device-based verification')) ||
+            (parser == 'eporner' && html.contains('<title>Age verification'))) {
+          throw PhubException('${site.name} 返回年龄验证页，请在浏览器中查看站点要求');
+        }
         final staticBlocked = _isBlockedHtml(html);
         final staticRejected = accept != null && !accept(html, base);
         // 原生渲染是最贵的操作（WebView 启动 + JS 质询自解 ≈ 5-10s）：
@@ -2578,6 +2582,11 @@ class GenericSiteApi {
     return null;
   }
 
+  static final _playerDuration = RegExp(
+    r'''(?:itemprop=["']duration["'][^>]*>|Duration:\s*)(\d{1,3}:\d{2}(?::\d{2})?)''',
+    caseSensitive: false,
+  );
+
   int _extractDurationSec(String html) {
     final iso = _metaContent(html, {'duration'});
     if (iso != null) {
@@ -2599,8 +2608,10 @@ class GenericSiteApi {
     if (seconds != null) return int.tryParse(seconds.group(1)!) ?? 0;
     final minutes = _reVidLengthMin.firstMatch(html);
     if (minutes != null) return (int.tryParse(minutes.group(1)!) ?? 0) * 60;
-    final fallback = _durationSecondsFromText(html);
-    if (fallback != null) return fallback;
+    // Full pages also contain publication timestamps and unrelated videos.
+    // Only trust a duration explicitly associated with the player.
+    final value = _playerDuration.firstMatch(html)?.group(1);
+    if (value != null) return _durationSecondsFromText(value) ?? 0;
     return 0;
   }
 
@@ -4885,7 +4896,7 @@ class GenericSiteApi {
   /// `<i>` 日期 + `<strong>N观看`；移动 UA 切 WAP 模板（ym005_wap），卡是
   /// `<div class="video-item">`（`<a href=…>` 包 `<div class="log"><img>`、
   /// `<div class="title">`、`<div class="time">日期`）。两模板都没有时长
-  /// 角标，只有发布日期 —— 日期填进 duration 位（与站内卡片显示一致）。
+  /// 角标，只有发布日期 —— 用独立角标展示日期。
   List<VideoItem> _parseMacCmsLiList(
     String html,
     String base,
@@ -4912,7 +4923,7 @@ class GenericSiteApi {
         VideoItem(
           url: abs,
           title: title,
-          duration: date ?? '-',
+          badge: date == null ? null : '发布 $date',
           thumb: _extractThumbFromChunk(chunk, base),
         ),
       );
@@ -5045,10 +5056,11 @@ class GenericSiteApi {
             _reYoupornId.hasMatch(h);
       case 'redtube':
         // Paths are often bare numeric IDs: /251932341
-        return _reRedtubeBare.hasMatch(h) ||
-            _reWatchSlash.hasMatch(h) ||
-            h.contains('/video?id=') ||
-            _reRedtubeId.hasMatch(h);
+        final uri = Uri.tryParse(h);
+        if (uri == null || uri.host.startsWith('help.')) return false;
+        return _reRedtubeBare.hasMatch(uri.path) ||
+            _reWatchSlash.hasMatch(uri.path) ||
+            (uri.path == '/video' && uri.queryParameters.containsKey('id'));
       case 'tnaflix':
         return _reTnaflixPair.hasMatch(h) ||
             _reGenericViewVideo.hasMatch(h);

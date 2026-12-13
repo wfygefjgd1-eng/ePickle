@@ -46,66 +46,108 @@ class PlayerApp extends StatelessWidget {
         Provider(create: (_) => GenericSiteApi()),
         Provider(create: (_) => Translator()),
       ],
-      child: MaterialApp(
-        title: 'ePickle',
-        debugShowCheckedModeBanner: false,
-        theme: ThemeData(
-          useMaterial3: true,
-          brightness: Brightness.dark,
-          scaffoldBackgroundColor: Colors.black,
-          colorScheme: const ColorScheme.dark(
-            primary: Color(0xFFFF6B35),
-            secondary: Color(0xFFFF6B35),
-            surface: Colors.black,
-          ),
-          appBarTheme: const AppBarTheme(
-            backgroundColor: Colors.black,
-            foregroundColor: Colors.white,
-            elevation: 0,
-            scrolledUnderElevation: 0,
-            surfaceTintColor: Colors.transparent,
-            systemOverlayStyle: SystemUiOverlayStyle(
-              statusBarColor: Colors.black,
-              statusBarIconBrightness: Brightness.light,
-              statusBarBrightness: Brightness.dark,
-            ),
-          ),
-          iconButtonTheme: IconButtonThemeData(
-            style: ButtonStyle(
-              foregroundColor: WidgetStatePropertyAll(Colors.white54),
-              overlayColor: WidgetStatePropertyAll(Colors.white12),
-              backgroundColor: WidgetStatePropertyAll(Colors.transparent),
-            ),
-          ),
-          textButtonTheme: TextButtonThemeData(
-            style: TextButton.styleFrom(
-              foregroundColor: Colors.white70,
-              overlayColor: Colors.white12,
-            ),
-          ),
-          outlinedButtonTheme: OutlinedButtonThemeData(
-            style: OutlinedButton.styleFrom(
-              foregroundColor: Colors.white70,
-              side: const BorderSide(color: Colors.white24),
-              overlayColor: Colors.white12,
-            ),
-          ),
-          filledButtonTheme: FilledButtonThemeData(
-            style: FilledButton.styleFrom(
-              backgroundColor: Colors.white12,
-              foregroundColor: Colors.white70,
-              overlayColor: Colors.white24,
-            ),
-          ),
-          pageTransitionsTheme: const PageTransitionsTheme(
-            builders: {
-              TargetPlatform.iOS: CupertinoPageTransitionsBuilder(),
-              TargetPlatform.android: CupertinoPageTransitionsBuilder(),
-            },
-          ),
+      child: Selector<AppSettings, bool>(
+        selector: (_, value) => value.classicTheme,
+        builder: (context, classic, _) => MaterialApp(
+          title: 'ePickle',
+          debugShowCheckedModeBanner: false,
+          theme: classic
+              ? ThemeData(
+                  cardColor: const Color(0xFF2A2A2A),
+                  useMaterial3: true,
+                  brightness: Brightness.dark,
+                  scaffoldBackgroundColor: Colors.black,
+                  colorScheme: const ColorScheme.dark(
+                    primary: Color(0xFFFF6B35),
+                    secondary: Color(0xFFFF6B35),
+                    surface: Colors.black,
+                  ),
+                  appBarTheme: const AppBarTheme(
+                    backgroundColor: Colors.black,
+                    foregroundColor: Colors.white,
+                    elevation: 0,
+                    scrolledUnderElevation: 0,
+                    surfaceTintColor: Colors.transparent,
+                    systemOverlayStyle: SystemUiOverlayStyle(
+                      statusBarColor: Colors.black,
+                      statusBarIconBrightness: Brightness.light,
+                      statusBarBrightness: Brightness.dark,
+                    ),
+                  ),
+                  iconButtonTheme: IconButtonThemeData(
+                    style: ButtonStyle(
+                      foregroundColor: WidgetStatePropertyAll(Colors.white54),
+                      overlayColor: WidgetStatePropertyAll(Colors.white12),
+                      backgroundColor: WidgetStatePropertyAll(
+                        Colors.transparent,
+                      ),
+                    ),
+                  ),
+                  textButtonTheme: TextButtonThemeData(
+                    style: TextButton.styleFrom(
+                      foregroundColor: Colors.white70,
+                      overlayColor: Colors.white12,
+                    ),
+                  ),
+                  outlinedButtonTheme: OutlinedButtonThemeData(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: Colors.white70,
+                      side: const BorderSide(color: Colors.white24),
+                      overlayColor: Colors.white12,
+                    ),
+                  ),
+                  filledButtonTheme: FilledButtonThemeData(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: Colors.white12,
+                      foregroundColor: Colors.white70,
+                      overlayColor: Colors.white24,
+                    ),
+                  ),
+                  pageTransitionsTheme: const PageTransitionsTheme(
+                    builders: {
+                      TargetPlatform.iOS: CupertinoPageTransitionsBuilder(),
+                      TargetPlatform.android: CupertinoPageTransitionsBuilder(),
+                    },
+                  ),
+                )
+              : ThemeData(
+                  useMaterial3: true,
+                  brightness: Brightness.dark,
+                  scaffoldBackgroundColor: Colors.black,
+                  colorScheme: const ColorScheme.dark(
+                    primary: Color(0xFF409CFF),
+                    onPrimary: Colors.black,
+                    secondary: Color(0xFF64D2FF),
+                    surface: Color(0xFF1C1C1E),
+                  ),
+                  cardColor: const Color(0xFF1C1C1E),
+                  appBarTheme: const AppBarTheme(
+                    centerTitle: true,
+                    backgroundColor: Colors.black,
+                    foregroundColor: Colors.white,
+                    surfaceTintColor: Colors.transparent,
+                    titleTextStyle: TextStyle(
+                      fontSize: 17,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  switchTheme: SwitchThemeData(
+                    trackColor: WidgetStateProperty.resolveWith(
+                      (states) => states.contains(WidgetState.selected)
+                          ? const Color(0xFF30D158)
+                          : null,
+                    ),
+                  ),
+                  pageTransitionsTheme: const PageTransitionsTheme(
+                    builders: {
+                      TargetPlatform.iOS: CupertinoPageTransitionsBuilder(),
+                      TargetPlatform.android: CupertinoPageTransitionsBuilder(),
+                    },
+                  ),
+                ),
+          home: const HomePage(),
+          navigatorObservers: [appRouteObserver],
         ),
-        home: const HomePage(),
-        navigatorObservers: [appRouteObserver],
       ),
     );
   }

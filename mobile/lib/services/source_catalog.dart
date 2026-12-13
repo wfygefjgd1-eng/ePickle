@@ -668,6 +668,8 @@ class SourceCatalog {
     SiteTag(id: 'edging', label: '\u60ef\u91c7', icon: Icons.timer_outlined, iconSelected: Icons.timer),
     SiteTag(id: 'joi', label: '\u81ea\u6170\u6307\u5bfc', icon: Icons.record_voice_over_outlined, iconSelected: Icons.record_voice_over),
     SiteTag(id: 'kissing', label: '\u4eb2\u543b', icon: Icons.favorite_outline, iconSelected: Icons.favorite),
+    SiteTag(id: 'american', label: '美国', icon: Icons.tag_outlined, iconSelected: Icons.tag),
+    SiteTag(id: 'behind-the-scenes', label: '幕后花絮', icon: Icons.tag_outlined, iconSelected: Icons.tag),
   ];
 
   /// TNAFlix 目录标签：来自 TNAFlix 搜索/分类（/search.php?what= 与 /categories/）。
@@ -2287,6 +2289,30 @@ class SourceCatalog {
   /// （id 为 /tags/{id}.html 的数字 id，2026-11-28 实证），合在同一个
   /// 「标签」目录页方块网格里。
   static const qinavDirectoryTags = <SiteTag>[
+    SiteTag(
+      id: 'new',
+      label: '最新',
+      icon: Icons.fiber_new_outlined,
+      iconSelected: Icons.fiber_new,
+    ),
+    SiteTag(
+      id: 'hot',
+      label: '热门',
+      icon: Icons.local_fire_department_outlined,
+      iconSelected: Icons.local_fire_department,
+    ),
+    SiteTag(
+      id: 'rank',
+      label: '排行',
+      icon: Icons.emoji_events_outlined,
+      iconSelected: Icons.emoji_events,
+    ),
+    SiteTag(
+      id: 'like',
+      label: '推荐',
+      icon: Icons.recommend_outlined,
+      iconSelected: Icons.recommend,
+    ),
     SiteTag(id: '7-20', label: '精品推荐', icon: Icons.tag_outlined, iconSelected: Icons.tag),
     SiteTag(id: '7-22', label: '国产色情', icon: Icons.tag_outlined, iconSelected: Icons.tag),
     SiteTag(id: '7-23', label: '主播直播', icon: Icons.tag_outlined, iconSelected: Icons.tag),
@@ -2406,6 +2432,24 @@ class SourceCatalog {
 
   /// 85ro /tags/ 索引精选 32 个实义繁体标签（2026-11 实证 slug）。
   static const ro85DirectoryTags = <SiteTag>[
+    SiteTag(
+      id: 'hot',
+      label: '最赞',
+      icon: Icons.local_fire_department_outlined,
+      iconSelected: Icons.local_fire_department,
+    ),
+    SiteTag(
+      id: 'new',
+      label: '最新',
+      icon: Icons.fiber_new_outlined,
+      iconSelected: Icons.fiber_new,
+    ),
+    SiteTag(
+      id: 'pop',
+      label: '热门',
+      icon: Icons.recommend_outlined,
+      iconSelected: Icons.recommend,
+    ),
     SiteTag(id: 'zi-pai', label: '自拍', icon: Icons.tag_outlined, iconSelected: Icons.tag),
     SiteTag(id: 'kou-jiao', label: '口交', icon: Icons.tag_outlined, iconSelected: Icons.tag),
     SiteTag(id: 'ju-ru', label: '巨乳', icon: Icons.tag_outlined, iconSelected: Icons.tag),
@@ -2489,6 +2533,18 @@ class SourceCatalog {
 
   /// papalah /tag-list 全部 30 个实义标签（2026-11 实证）。
   static const papalahDirectoryTags = <SiteTag>[
+    SiteTag(
+      id: 'new',
+      label: '最新',
+      icon: Icons.fiber_new_outlined,
+      iconSelected: Icons.fiber_new,
+    ),
+    SiteTag(
+      id: 'hot',
+      label: '热门',
+      icon: Icons.local_fire_department_outlined,
+      iconSelected: Icons.local_fire_department,
+    ),
     SiteTag(id: '自拍', label: '自拍', icon: Icons.tag_outlined, iconSelected: Icons.tag),
     SiteTag(id: '自慰', label: '自慰', icon: Icons.tag_outlined, iconSelected: Icons.tag),
     SiteTag(id: '做愛', label: '做爱', icon: Icons.tag_outlined, iconSelected: Icons.tag),
@@ -2519,6 +2575,8 @@ class SourceCatalog {
     SiteTag(id: '老師', label: '老师', icon: Icons.tag_outlined, iconSelected: Icons.tag),
     SiteTag(id: '製服', label: '制服', icon: Icons.tag_outlined, iconSelected: Icons.tag),
     SiteTag(id: '跳蛋', label: '跳蛋', icon: Icons.tag_outlined, iconSelected: Icons.tag),
+    SiteTag(id: '同學', label: '同学', icon: Icons.tag_outlined, iconSelected: Icons.tag),
+    SiteTag(id: '微胖', label: '微胖', icon: Icons.tag_outlined, iconSelected: Icons.tag),
   ];
 
   static const papalah = SiteDef(
@@ -2568,6 +2626,18 @@ class SourceCatalog {
 
   /// fangsung 分类目录页标签链精选 28 个（2026-11 实证，badge chips）。
   static const fangsungDirectoryTags = <SiteTag>[
+    SiteTag(
+      id: 'new',
+      label: '最新',
+      icon: Icons.fiber_new_outlined,
+      iconSelected: Icons.fiber_new,
+    ),
+    SiteTag(
+      id: 'hot',
+      label: '精选',
+      icon: Icons.local_fire_department_outlined,
+      iconSelected: Icons.local_fire_department,
+    ),
     SiteTag(id: '自拍', label: '自拍', icon: Icons.tag_outlined, iconSelected: Icons.tag),
     SiteTag(id: '偷拍', label: '偷拍', icon: Icons.tag_outlined, iconSelected: Icons.tag),
     SiteTag(id: '国产', label: '国产', icon: Icons.tag_outlined, iconSelected: Icons.tag),
@@ -2600,7 +2670,7 @@ class SourceCatalog {
 
   static const fangsung = SiteDef(
     id: 'fangsung',
-    name: 'fangsung',
+    name: 'FANGSUNG',
     kind: SiteKind.video,
     color: 0xFF6D4C41,
     letter: 'F',

@@ -71,21 +71,24 @@ class _VideoCardState extends State<VideoCard> {
   Widget build(BuildContext context) {
     final item = widget.item;
     final duration = _resolvedDuration ?? item.duration;
+    final label = duration == '-' || duration.trim().isEmpty ? item.badge : duration;
     final headers = AppHttpHeaders.forMediaUrl(
       item.thumb ?? item.url,
       pageUrl: item.url,
     );
     return RepaintBoundary(
       child: Card(
-        color: const Color(0xFF2A2A2A),
+        color: Theme.of(context).cardColor,
+        elevation: 0,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
         clipBehavior: Clip.antiAlias,
-        margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+        margin: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
         child: InkWell(
           onTap: widget.onTap,
           child: LayoutBuilder(
             builder: (context, constraints) {
               final thumbnailWidth = (constraints.maxWidth * 0.4).clamp(
-                112.0,
+                88.0,
                 140.0,
               );
               final thumbnailHeight = thumbnailWidth * 88 / 140;
@@ -124,7 +127,7 @@ class _VideoCardState extends State<VideoCard> {
                               size: 36,
                             ),
                           ),
-                        Positioned(
+                        if (label != null && label.isNotEmpty) Positioned(
                           right: 4,
                           bottom: 4,
                           child: Container(
@@ -137,7 +140,7 @@ class _VideoCardState extends State<VideoCard> {
                               borderRadius: BorderRadius.circular(3),
                             ),
                             child: Text(
-                              duration,
+                              label,
                               style: const TextStyle(
                                 color: Colors.white,
                                 fontSize: 11,

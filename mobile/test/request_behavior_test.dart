@@ -41,6 +41,41 @@ void main() {
     }
   });
 
+  test('a verification response is not an empty page or pagination end', () async {
+    final dio = Dio()
+      ..httpClientAdapter = _StatusAdapter(
+        200,
+        '<html><script>function leastFactor(n) {}</script></html>',
+      );
+    await expectLater(
+      PhubApi(dio: dio).search('fixture', page: 2),
+      throwsA(isA<PhubException>().having(
+        (e) => e.message,
+        'message',
+        contains('验证'),
+      )),
+    );
+  });
+
+  test('PH search reads current and legacy durations and filters short clips',
+      () async {
+    final dio = Dio()
+      ..httpClientAdapter = _StatusAdapter(200, '''
+        <a href="/view_video.php?viewkey=first" title="First video">
+          <img src="https://fixture.test/a.jpg"><span class="bgEffect time">3:21</span>
+        </a>
+        <a href="/view_video.php?viewkey=second" title="Second video">
+          <img src="https://fixture.test/b.jpg"><var class="duration">1:05:09</var>
+        </a>
+        <a href="/view_video.php?viewkey=third" title="Short clip">
+          <img src="https://fixture.test/c.jpg"><span class="bgEffect time">0:10</span>
+        </a>
+      ''');
+    final items = await PhubApi(dio: dio).search('fixture');
+    expect(items.map((item) => item.viewkey), ['first', 'second']);
+    expect(items.map((item) => item.duration), ['3:21', '1:05:09']);
+  });
+
   test('native adapter reports HTTP 429 instead of parsing it as HTML',
       () async {
     final dio = Dio(

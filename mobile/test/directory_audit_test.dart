@@ -32,9 +32,26 @@ void main() {
       final prefix =
           Platform.environment['DIRECTORY_REPORT_PREFIX'] ?? 'directory';
       final report = File('${output.path}/$prefix-audit.jsonl');
+      // Only re-probe empty/error pairs from a prior JSONL report when set.
+      // Keep the input and its upstream inventory intact.
+      final retryPath = Platform.environment['DIRECTORY_RETRY_FROM'];
+      final retry = <(String, String)>{};
+      if (retryPath != null) {
+        final input = File(retryPath);
+        if (report.existsSync() &&
+            FileSystemEntity.identicalSync(input.path, report.path)) {
+          fail('Use a distinct DIRECTORY_REPORT_PREFIX for retry results');
+        }
+        for (final line in input.readAsLinesSync()) {
+          final row = jsonDecode(line) as Map<String, dynamic>;
+          if (row['status'] == 'empty' || row['status'] == 'error') {
+            retry.add((row['site'] as String, row['tag'] as String));
+          }
+        }
+      }
       report.writeAsStringSync('');
       final inventory = File('${output.path}/$prefix-upstream.jsonl');
-      inventory.writeAsStringSync('');
+      if (retryPath == null) inventory.writeAsStringSync('');
       final selected = (Platform.environment['DIRECTORY_SITE_IDS'] ?? '')
           .split(',')
           .where((id) => id.isNotEmpty)
@@ -48,6 +65,7 @@ void main() {
         queues.add(jobs);
         final api = SiteTagFeed();
         for (final tag in site.directoryTags) {
+          if (retryPath != null && !retry.contains((site.id, tag.id))) continue;
           jobs.add(() async {
             final result = <String, Object?>{
               'site': site.id,
@@ -95,6 +113,7 @@ void main() {
             print('${site.id} ${tag.id}: ${result['status']}');
           });
         }
+        if (retryPath != null) continue;
         jobs.add(() async {
           final paths = switch (site.id) {
             'pornhub' => ['/categories'],
@@ -151,7 +170,10 @@ void main() {
       // Keep each site sequential while allowing independent hosts to progress.
       await Future.wait(
         queues.map((jobs) async {
-          for (final job in jobs) {
+          for (final (index, job) in jobs.indexed) {
+            if (retryPath != null && index > 0) {
+              await Future<void>.delayed(const Duration(seconds: 4));
+            }
             await job();
           }
         }),
@@ -160,6 +182,14 @@ void main() {
           .readAsLinesSync()
           .map((line) => jsonDecode(line) as Map)
           .toList();
+      if (retryPath != null) {
+        expect(
+          rows,
+          isNotEmpty,
+          reason:
+              'No failed categories matched the current catalog and site selection',
+        );
+      }
       final failures = rows.where((row) => row['status'] != 'ok').toList();
       // ignore: avoid_print
       print(

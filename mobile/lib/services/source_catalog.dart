@@ -359,7 +359,6 @@ class SourceCatalog {
     SiteTag(id: 'twerk', label: '\u7529\u81c0', icon: Icons.directions_run_outlined, iconSelected: Icons.directions_run),
     SiteTag(id: 'bbw', label: '\u80a5\u5a46', icon: Icons.sensor_occupied_outlined, iconSelected: Icons.sensor_occupied),
     SiteTag(id: 'shaved', label: '\u8347\u5149', icon: Icons.cleaning_services_outlined, iconSelected: Icons.cleaning_services),
-    SiteTag(id: 'collegegirl', label: '\u5973\u5927\u5b66', icon: Icons.school_outlined, iconSelected: Icons.school),
     SiteTag(id: 'c2c', label: '\u8054\u9ea6', icon: Icons.videocam_outlined, iconSelected: Icons.videocam),
     SiteTag(id: 'outdoor', label: '\u6237\u5916', icon: Icons.landscape_outlined, iconSelected: Icons.landscape),
     SiteTag(id: 'hd', label: '\u9ad8\u6e05', icon: Icons.hd_outlined, iconSelected: Icons.hd),
@@ -2691,7 +2690,7 @@ class SourceCatalog {
     xnxx,
     xhamster,
     redtube,
-    eporner,
+    // EPORNER 详情页返回验证页，移除内置入口，保留合作站解析器。
     tnaflix,
     // 2026-11 新增：91MD（MacCMS 厂牌流）、qiAV（自研 CMS）、85ro（KVS）、
     // papalah、fangsung。

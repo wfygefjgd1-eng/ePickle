@@ -266,14 +266,14 @@ void main() {
 
   group('fangsung（自研 PHP + Plyr/HLS）', () {
     for (final status in [403, 200]) {
-      test('地区限制页保留具体原因 (HTTP $status)', () async {
+      test('拒绝访问时只显示通用状态 (HTTP $status)', () async {
         final dio = Dio()..httpClientAdapter = _MapAdapter({
           'https://www.fangsung.com/a%E7%89%87/11/search/all?page=1':
               '<div>Error 403 • Region Restricted</div>',
         }, status: status);
         await expectLater(
           GenericSiteApi(dio: dio).fetchFeed(fangsung, tagId: 'new'),
-          throwsA(predicate((e) => e.toString().contains('限制当前地区访问'))),
+          throwsA(predicate((e) => e.toString() == 'HTTP 403 Forbidden')),
         );
       });
     }

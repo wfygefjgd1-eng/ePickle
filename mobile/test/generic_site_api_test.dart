@@ -801,13 +801,20 @@ void main() {
       // 性别组仍走服务器参数，一页即可。
       '$base/api/ts/roomlist/room-list/?limit=20&offset=0&genders=f':
           const _FixtureResponse(
-            '{"rooms":[{"username":"female_room","current_show":"public",'
+            '{"rooms":[{"username":"other_room","gender":"s"},'
+            '{"username":"female_room","current_show":"public",'
             '"is_online":true,"gender":"f"}]}',
           ),
       '$base/api/ts/roomlist/room-list/?limit=20&offset=0&genders=c':
           const _FixtureResponse(
             '{"rooms":[{"username":"couples_room","current_show":"public",'
             '"is_online":true,"gender":"c"}]}',
+          ),
+      '$base/api/ts/roomlist/room-list/?limit=20&offset=0&genders=t':
+          const _FixtureResponse(
+            '{"rooms":[{"username":"current_room","gender":"s"},'
+            '{"username":"legacy_room","gender":"t"},'
+            '{"username":"other_room","gender":"f"}]}',
           ),
       // 主题标签：API 忽略 tags/sort_order，必须扫多页后客户端过滤。
       '$base/api/ts/roomlist/room-list/?limit=90&offset=0&genders=f':
@@ -835,6 +842,15 @@ void main() {
     expect(
       (await api.fetchFeed(liveSite, tagId: 'couples', limit: 10)).single.url,
       '$base/couples_room',
+    );
+    expect(
+      (await api.fetchFeed(liveSite, tagId: 'trans', limit: 10))
+          .map((room) => room.url),
+      ['$base/current_room', '$base/legacy_room'],
+    );
+    expect(
+      SourceCatalog.chaturbate.directoryTags.map((tag) => tag.id),
+      isNot(contains('collegegirl')),
     );
     expect(
       (await api.fetchFeed(liveSite, tagId: 'new', limit: 10)).single.url,
@@ -1166,12 +1182,13 @@ void main() {
       'xnxx',
       'xhamster',
       'redtube',
-      'eporner',
+      'fangsung',
       'tnaflix',
     ]) {
       expect(enabled, contains(id), reason: '$id should be ready/enabled');
     }
     for (final id in [
+      'eporner',
       // 2026-11 下架：浪妹上游视频 CDN 域名 NXDOMAIN，播放/新图不可用。
       'langmei',
       'yaofafa',

@@ -39,7 +39,7 @@ void main() {
     );
     expect(
       settings.enabledVideoSites.map((s) => s.id),
-      contains('eporner'),
+      isNot(contains('eporner')),
     );
     expect(
       settings.enabledVideoSites.map((s) => s.id),
@@ -48,11 +48,44 @@ void main() {
     // 刷新后的列表必须被持久化为高于旧版本的目录号 + 新默认列表。
     final p = await SharedPreferences.getInstance();
     expect(p.getInt('layout_catalog_ver_v1'), greaterThan(14));
-    expect(p.getStringList('layout_enabled_video_ids_v1'), contains('eporner'));
+    expect(
+      p.getStringList('layout_enabled_video_ids_v1'),
+      isNot(contains('eporner')),
+    );
     expect(
       p.getStringList('layout_enabled_video_ids_v1'),
       isNot(contains('langmei')),
     );
+  });
+
+  test('retiring Eporner preserves the order and disabled cards on upgrade',
+      () async {
+    SharedPreferences.setMockInitialValues({
+      'layout_enabled_video_ids_v1': ['fangsung', 'eporner', 'redtube'],
+      'layout_catalog_ver_v1': 21,
+    });
+    final settings = LayoutSettings();
+    await settings.load();
+    final prefs = await SharedPreferences.getInstance();
+    expect(settings.enabledVideoIds, ['fangsung', 'redtube']);
+    expect(prefs.getStringList('layout_enabled_video_ids_v1'),
+        ['fangsung', 'redtube']);
+    expect(settings.allManagedSites.map((s) => s.id), isNot(contains('eporner')));
+  });
+
+  test('removing the last visible card leaves a usable home after restart',
+      () async {
+    SharedPreferences.setMockInitialValues({
+      'layout_enabled_video_ids_v1': ['eporner', ...SourceCatalog.defaultEnabledVideoIds],
+      'layout_hidden_sites_v1': SourceCatalog.defaultEnabledVideoIds,
+      'layout_catalog_ver_v1': 21,
+    });
+    for (var load = 0; load < 2; load++) {
+      final settings = LayoutSettings();
+      await settings.load();
+      expect(settings.enabledVideoSites, hasLength(1));
+      expect(settings.enabledVideoIds, isNot(contains('eporner')));
+    }
   });
 
   test('custom URL rejects cleartext HTTP', () async {

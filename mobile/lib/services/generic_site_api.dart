@@ -579,7 +579,7 @@ class GenericSiteApi {
     if (html != null &&
         (html.contains('Error 403 • Region Restricted') ||
             html.contains('本服务仅限部分亚洲国家及地区的用户访问'))) {
-      throw const _MirrorHttpException(403, 'FANGSUNG 限制当前地区访问，仅在部分亚洲地区提供服务');
+      throw const _MirrorHttpException(403, 'HTTP 403 Forbidden');
     }
   }
 
@@ -4386,13 +4386,12 @@ class GenericSiteApi {
       if (requested == 'male') {
         return gender == 'm' || gender == 'male';
       }
-      if (requested == 'trans') {
-        return gender == 't' || gender.contains('trans');
-      }
+      // The room-list query still uses genders=t, but current results use s.
+      final isTrans = gender == 's' || gender == 't' || gender.contains('trans');
+      if (requested == 'trans') return isTrans;
       if (gender == 'm' ||
-          gender == 't' ||
           gender == 'male' ||
-          gender.contains('trans') ||
+          isTrans ||
           gender.contains('couple')) {
         return false;
       }

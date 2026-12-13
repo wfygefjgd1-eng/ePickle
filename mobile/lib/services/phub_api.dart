@@ -119,7 +119,8 @@ class PhubApi {
   // 收窄到 [a-f0-9] 会漏抓整页视频并把 key 截断。
   static final _viewkeyRe = RegExp(r'viewkey=([a-z0-9]+)');
   static final _durRe = RegExp(
-    r'class="[^"]*dur[^"]*"[^>]*>\s*(\d+:\d+(?::\d+)?)\s*<',
+    r'class="(?:[^"]*dur[^"]*|[^"]*\bbgEffect\s+time\b[^"]*)"[^>]*>'
+    r'\s*(\d+:\d{2}(?::\d{2})?)\s*<',
   );
   static final _titleAttrRe = RegExp(r'title="([^"]{4,200})"');
   static final _altAttrRe = RegExp(r'alt="([^"]{4,200})"');
@@ -240,15 +241,9 @@ class PhubApi {
           _singleRequestTimeout;
       if (budget > const Duration(seconds: 24)) break;
       final watch = Stopwatch()..start();
+      final String html;
       try {
-        final html = await _getHtmlOnce(attemptUrl);
-        MirrorRanker.instance.onFetchOutcome(
-          SourceCatalog.pornhub.id,
-          outcomeBase,
-          ok: true,
-          ms: watch.elapsedMilliseconds,
-        );
-        return html;
+        html = await _getHtmlOnce(attemptUrl);
       } catch (e) {
         if (e is DioException && CancelToken.isCancel(e)) {
           rethrow;
@@ -260,7 +255,22 @@ class PhubApi {
           ok: false,
           ms: watch.elapsedMilliseconds,
         );
+        continue;
       }
+      // HTTP 200 can be a temporary verification page. Don't mark the mirror
+      // healthy, retry across domains or treat this as the end of pagination.
+      if (html.length < 8192 &&
+          html.contains('function leastFactor(') &&
+          !html.contains('view_video.php?viewkey=')) {
+        throw PhubException('站点暂时要求验证，请稍后重试');
+      }
+      MirrorRanker.instance.onFetchOutcome(
+        SourceCatalog.pornhub.id,
+        outcomeBase,
+        ok: true,
+        ms: watch.elapsedMilliseconds,
+      );
+      return html;
     }
     throw lastError ?? PhubException('所有镜像均不可用');
   }
@@ -785,10 +795,11 @@ class PhubApi {
 
       var dur = '-';
       final parent = a.parent;
-      final durNode = parent?.querySelector('.duration') ??
-          parent?.querySelector('var.duration');
+      final durNode = parent?.querySelector('.duration, .bgEffect.time');
       if (durNode != null) {
         dur = durNode.text.trim();
+        final secs = _durationToSeconds(dur);
+        if (secs != null && secs < 30) continue;
       }
 
       final thumb = _extractThumbFromDom(a);

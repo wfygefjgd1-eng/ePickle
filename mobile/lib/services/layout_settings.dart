@@ -125,6 +125,26 @@ class LayoutSettings extends ChangeNotifier {
           _enabledVideoIds =
               List<String>.from(SourceCatalog.defaultEnabledVideoIds);
         }
+        // Retire missing cards in place without resetting the user's order.
+        if (raw != null && !listEquals(raw, _enabledVideoIds)) {
+          await p.setStringList(_kEnabled, _enabledVideoIds);
+        }
+      }
+      // A removed card may have been the only visible one. Restore just one
+      // replacement, preferring a card the user has not explicitly hidden.
+      if (enabledVideoSites.isEmpty) {
+        final defaults = SourceCatalog.defaultEnabledVideoIds;
+        final fallback = defaults.firstWhere(
+          (id) => !_hiddenSiteKeys.contains(id),
+          orElse: () => defaults.first,
+        );
+        if (_hiddenSiteKeys.remove(fallback)) {
+          await p.setStringList(_kHiddenSites, _hiddenSiteKeys.toList());
+        }
+        if (!_enabledVideoIds.contains(fallback)) {
+          _enabledVideoIds.add(fallback);
+          await p.setStringList(_kEnabled, _enabledVideoIds);
+        }
       }
       final live = p.getString(_kLiveId);
       if (live != null &&

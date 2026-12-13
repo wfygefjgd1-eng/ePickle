@@ -32,7 +32,8 @@ class SiteTagDirectoryPage extends StatefulWidget {
 class _SiteTagDirectoryPageState extends State<SiteTagDirectoryPage> {
   final _scroll = ScrollController();
   SiteTag? _selected;
-  List<VideoItem> _items = const [];
+  final _items = <VideoItem>[];
+  Set<String> _seen = {};
   bool _loading = false;
   bool _loadingMore = false;
   bool _hasMore = false;
@@ -82,7 +83,8 @@ class _SiteTagDirectoryPageState extends State<SiteTagDirectoryPage> {
       _loadingMore = false;
       _hasMore = false;
       _page = 0;
-      _items = const [];
+      _items.clear();
+      _seen = {};
       _error = null;
     });
     try {
@@ -90,11 +92,12 @@ class _SiteTagDirectoryPageState extends State<SiteTagDirectoryPage> {
       final cached = FeedListCache.take(cacheKey);
       FeedListCache.clear(cacheKey);
       final raw = cached?.sourcePage == 1
-          ? List<VideoItem>.from(cached!.items)
+          ? cached!.items
           : await _fetchItems(api, tag, page: 1, exclude: const {});
       if (!mounted || generation != _generation) return;
       setState(() {
-        _items = raw;
+        _items.addAll(raw);
+        _seen.addAll(raw.map((item) => item.viewkey));
         _page = 1;
         _hasMore = raw.isNotEmpty;
         _loading = false;
@@ -127,18 +130,16 @@ class _SiteTagDirectoryPageState extends State<SiteTagDirectoryPage> {
     final generation = _generation;
     setState(() => _loadingMore = true);
     try {
-      final seen = _items.map((item) => item.viewkey).toSet();
-      final raw = await _fetchItems(api, tag, page: _page + 1, exclude: seen);
-      final additions = raw.where((item) => seen.add(item.viewkey)).toList();
+      final raw = await _fetchItems(api, tag, page: _page + 1, exclude: _seen);
       if (!mounted || generation != _generation) return;
       final addedStart = _items.length;
       setState(() {
-        _items = [..._items, ...additions];
+        _items.addAll(raw.where((item) => _seen.add(item.viewkey)));
         _page++;
-        _hasMore = raw.isNotEmpty && additions.isNotEmpty;
+        _hasMore = _items.length > addedStart;
         _loadingMore = false;
       });
-      if (additions.isNotEmpty && widget.site.kind != SiteKind.live) {
+      if (_hasMore && widget.site.kind != SiteKind.live) {
         unawaited(_translateRange(addedStart, generation));
       }
     } catch (_) {
@@ -160,8 +161,15 @@ class _SiteTagDirectoryPageState extends State<SiteTagDirectoryPage> {
       final titles = <String>[
         for (var i = start; i < _items.length; i++) _items[i].title,
       ];
-      final translated = await context.read<Translator>().batchEnToZh(titles);
+      final translated = await context.read<Translator>().batchEnToZh(
+        titles,
+        isCurrent: () => mounted && generation == _generation,
+      );
       if (!mounted || generation != _generation) return;
+      if (!translated.asMap().entries.any((entry) =>
+          entry.value.isNotEmpty && entry.value != titles[entry.key])) {
+        return;
+      }
       setState(() {
         for (var i = 0; i < translated.length; i++) {
           final idx = start + i;

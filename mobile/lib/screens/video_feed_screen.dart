@@ -2391,6 +2391,7 @@ class VideoFeedScreenState extends State<VideoFeedScreen>
       final orderedTitles = [for (final i in order) titles[i]];
       final zhOrdered = await context.read<Translator>().batchEnToZh(
         orderedTitles,
+        isCurrent: () => mounted,
       );
       if (!mounted) return;
       final zh = List<String>.filled(titles.length, '');

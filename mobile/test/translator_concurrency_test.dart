@@ -8,6 +8,30 @@ import 'package:shared_preferences/shared_preferences.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  test('a stale page stops scheduling titles and preserves unstarted text', () async {
+    SharedPreferences.setMockInitialValues({});
+    final dio = Dio();
+    var current = true;
+    var calls = 0;
+    dio.interceptors.add(InterceptorsWrapper(onRequest: (options, handler) {
+      calls++;
+      current = false;
+      handler.resolve(Response(requestOptions: options, data: [
+        [
+          ['译文']
+        ]
+      ]));
+    }));
+    final input = List.generate(40, (index) => 'title $index');
+    final result = await Translator(dio: dio).batchEnToZh(
+      input,
+      isCurrent: () => current,
+    );
+    expect(calls, inInclusiveRange(1, 5));
+    expect(result.skip(5), input.skip(5));
+    dio.close();
+  });
+
   test('overlapping callers share requests and a slow title leaves four lanes available', () async {
     SharedPreferences.setMockInitialValues({});
     final dio = Dio();

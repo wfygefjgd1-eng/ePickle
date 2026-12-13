@@ -188,13 +188,16 @@ class Translator {
     }
   }
 
-  Future<List<String>> batchEnToZh(List<String> texts) async {
+  Future<List<String>> batchEnToZh(
+    List<String> texts, {
+    bool Function()? isCurrent,
+  }) async {
     if (texts.isEmpty) return [];
     await _ensureDisk();
-    final out = List<String>.filled(texts.length, '');
+    final out = List<String>.of(texts);
     var next = 0;
     Future<void> worker() async {
-      while (next < texts.length) {
+      while (next < texts.length && (isCurrent?.call() ?? true)) {
         final index = next++;
         out[index] = await enToZh(texts[index]);
       }

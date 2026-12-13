@@ -62,11 +62,6 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     _loadVersion();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      // Starts DURING the background domain probe (which fires at ~800ms),
-      // not after it: the prewarm is light (2 site cards → list + first two
-      // details each) and the probe now measures far fewer domains, so the
-      // two waves share the pipe instead of queueing behind it. With 激进
-      // 预加载 enabled the scope widens (all site cards, first video each).
       _prewarmTimer = Timer(const Duration(milliseconds: 600), () {
         if (mounted) unawaited(_prewarmHomeFeeds());
       });
@@ -202,15 +197,15 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     final settings = _settings ?? context.read<AppSettings>();
     final aggressive = settings.aggressivePrewarm;
     MediaPrewarm.instance.setEnabled(aggressive);
-    // 标准预热（与后台域名测速并行跑，600ms 即启动）：全部视频站点卡片
-    // 并行，抓分类目录默认标签的完整第一页，最多预热前 12 条详情。
-    // 标签页消费同一份缓存并从第二页续载，避免跳页漏项和重复请求。
-    // 激进预加载在此之上只追加一层：排最前的
-    // [MediaPrewarm.maxWarmPlayers] 个站点，首条视频的解码器预缓冲。
+    // Keep all first pages available, but reserve detail traffic for the
+    // first four cards. Other cards load details when opened.
+    const detailSites = 4;
+    final detailCount = aggressive ? 12 : 2;
     final sites = context
         .read<LayoutSettings>()
         .enabledVideoSites
-        .where((s) => s.ready && s.directoryTags.isNotEmpty)
+        .where((s) => s.ready && s.directoryTags.isNotEmpty &&
+            s.id != 'huangguo' && !s.isLangmeiParser)
         .toList(growable: false);
     // Independent site fetches run in parallel: one wave instead of a chain.
     await Future.wait(
@@ -235,18 +230,18 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               sourcePage: page,
             ),
           );
-          // Warm at most twelve card details, sequentially per
-          // site (one request per host at a time; the sites themselves run
-          // in parallel). Backgrounding the app stops the walk early.
-          for (var i = 0; i < list.length && i < 12; i++) {
+          if (siteIndex >= detailSites) return;
+          for (var i = 0; i < list.length && i < detailCount; i++) {
             if (!mounted ||
+                _navLock ||
                 runId != _prewarmRun ||
                 WidgetsBinding.instance.lifecycleState !=
                     AppLifecycleState.resumed) {
               return;
             }
             final detail = await _prewarmDetail(site, list[i]);
-            if (aggressive &&
+            if (mounted && !_navLock && runId == _prewarmRun &&
+                aggressive &&
                 i == 0 &&
                 detail != null &&
                 siteIndex < MediaPrewarm.maxWarmPlayers) {

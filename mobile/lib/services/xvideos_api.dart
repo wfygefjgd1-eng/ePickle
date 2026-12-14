@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math';
 
 import 'package:dio/dio.dart';
@@ -69,6 +70,15 @@ class XvideosApi {
       RegExp(r'setThumbUrl169\("([^"]+)"\)');
   static final _setThumb169SingleQuoteRe =
       RegExp(r"setThumbUrl169\('([^']+)'\)");
+  static final _videoJson = RegExp(
+    r'''<script\b[^>]*\stype\s*=\s*["']application/ld\+json["'][^>]*>(.*?)</script\s*>''',
+    caseSensitive: false,
+    dotAll: true,
+  );
+  static final _fileQuality = RegExp(r'(?:^|[/._-])(\d{3,4})p\.mp4$');
+  static final _durationIso = RegExp(
+    r'^PT(?:(\d{1,5})H)?(?:(\d{1,5})M)?(?:(\d{1,5})(?:\.\d+)?S)?$',
+  );
 
   XvideosApi({Dio? dio, CancelToken? cancelToken})
       : _cancelToken = cancelToken ?? CancelToken(),
@@ -535,6 +545,61 @@ class XvideosApi {
     return out;
   }
 
+  // The current player uses setupVideo() and publishes its main MP4 in
+  // VideoObject. Related clips and previews occur elsewhere on the same page.
+  static VideoDetail? _publishedVideo(String url, String html, String title) {
+    if (!html.contains('html5player.setupVideo(')) return null;
+    for (final script in _videoJson.allMatches(html)) {
+      final Object? data;
+      try {
+        data = jsonDecode(script[1]!);
+      } on FormatException {
+        continue;
+      }
+      if (data is! Map<String, dynamic> ||
+          data['@type'] != 'VideoObject' ||
+          data['isAccessibleForFree'] == false ||
+          data['requiresSubscription'] == true) {
+        continue;
+      }
+      final source = data['contentUrl'];
+      if (source is! String) continue;
+      final link = source.trim().replaceAll('&amp;', '&');
+      final uri = Uri.tryParse(link);
+      if (uri == null ||
+          uri.scheme != 'https' ||
+          uri.userInfo.isNotEmpty ||
+          uri.port != 443 ||
+          !(uri.host == 'xvideos-cdn.com' ||
+              uri.host.endsWith('.xvideos-cdn.com'))) {
+        continue;
+      }
+      final path = uri.path.toLowerCase();
+      if (!path.endsWith('.mp4') ||
+          path.contains('preview') ||
+          path.contains('trailer')) {
+        continue;
+      }
+      final height = int.tryParse(_fileQuality.firstMatch(path)?[1] ?? '') ?? 0;
+      final time = _durationIso.firstMatch(data['duration']?.toString() ?? '');
+      int unit(int index) => int.tryParse(time?[index] ?? '') ?? 0;
+      final name = data['name'];
+      final images = data['thumbnailUrl'];
+      final thumb = (images is List ? images : [images])
+          .whereType<String>()
+          .where((s) => s.startsWith('https://'))
+          .firstOrNull;
+      return VideoDetail(
+        url: url,
+        title: name is String && name.trim().isNotEmpty ? name.trim() : title,
+        durationSec: unit(1) * 3600 + unit(2) * 60 + unit(3),
+        thumb: thumb,
+        streams: [StreamQuality(width: 0, height: height, url: link)],
+      );
+    }
+    return null;
+  }
+
   Future<VideoDetail> getVideoDetail(String url) async {
     final html = await _getHtml(url);
     final titleM = _setTitleSingleQuoteRe.firstMatch(html) ??
@@ -566,6 +631,8 @@ class XvideosApi {
       streams.add(StreamQuality(width: 426, height: 240, url: low.group(1)!));
     }
     if (streams.isEmpty) {
+      final published = _publishedVideo(url, html, title);
+      if (published != null) return published;
       throw PhubException('无法解析 X 视频地址');
     }
     streams.sort((a, b) => b.pixels.compareTo(a.pixels));

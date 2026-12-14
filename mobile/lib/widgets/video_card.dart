@@ -1,14 +1,22 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 
 import '../models/video_item.dart';
+import '../services/app_settings.dart';
+import '../services/appearance.dart';
 import '../utils/http_headers.dart';
 
 class VideoCard extends StatefulWidget {
   final VideoItem item;
   final VoidCallback onTap;
+  final VideoLayout layout;
+  final bool live;
+  final Widget Function(VideoItem)? coverBuilder;
+  final bool portrait;
 
   /// Optional lazy duration resolver for sites whose list HTML has no
   /// duration badge (currently fangsung). Called when [item.duration] is '-'.
@@ -19,6 +27,10 @@ class VideoCard extends StatefulWidget {
     required this.item,
     required this.onTap,
     this.resolveDuration,
+    this.layout = VideoLayout.original,
+    this.live = false,
+    this.coverBuilder,
+    this.portrait = false,
   });
 
   @override
@@ -40,7 +52,8 @@ class _VideoCardState extends State<VideoCard> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.item.url != widget.item.url ||
         oldWidget.item.duration != widget.item.duration ||
-        (oldWidget.resolveDuration == null) != (widget.resolveDuration == null)) {
+        (oldWidget.resolveDuration == null) !=
+            (widget.resolveDuration == null)) {
       _resolvedDuration = null;
       _durationRequest = null;
       _maybeResolveDuration();
@@ -71,108 +84,291 @@ class _VideoCardState extends State<VideoCard> {
   Widget build(BuildContext context) {
     final item = widget.item;
     final duration = _resolvedDuration ?? item.duration;
-    final label = duration == '-' || duration.trim().isEmpty ? item.badge : duration;
-    final headers = AppHttpHeaders.forMediaUrl(
-      item.thumb ?? item.url,
-      pageUrl: item.url,
+    final label = duration == '-' || duration.trim().isEmpty
+        ? item.badge
+        : duration;
+    final colors = Theme.of(context).colorScheme;
+    final grid = widget.layout == VideoLayout.grid;
+    final old = widget.layout == VideoLayout.original;
+    final title = Text(
+      item.title,
+      maxLines: grid ? 2 : 3,
+      overflow: TextOverflow.ellipsis,
+      style: TextStyle(
+        color: colors.onSurface,
+        fontSize: grid || old ? 14 : 15,
+        height: 1.3,
+        fontWeight: old ? FontWeight.w400 : FontWeight.w500,
+      ),
     );
     return RepaintBoundary(
       child: Card(
-        color: Theme.of(context).cardColor,
-        elevation: 0,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
         clipBehavior: Clip.antiAlias,
-        margin: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+        margin: grid
+            ? EdgeInsets.zero
+            : EdgeInsets.symmetric(horizontal: old ? 8 : 12, vertical: 5),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        elevation: 0,
         child: InkWell(
           onTap: widget.onTap,
-          child: LayoutBuilder(
-            builder: (context, constraints) {
-              final thumbnailWidth = (constraints.maxWidth * 0.4).clamp(
-                88.0,
-                140.0,
-              );
-              final thumbnailHeight = thumbnailWidth * 88 / 140;
-              return Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  SizedBox(
-                    width: thumbnailWidth,
-                    height: thumbnailHeight,
-                    child: Stack(
-                      fit: StackFit.expand,
-                      children: [
-                        if (item.thumb != null && item.thumb!.isNotEmpty)
-                          CachedNetworkImage(
-                            imageUrl: item.thumb!,
-                            httpHeaders: headers,
-                            fit: BoxFit.cover,
-                            memCacheWidth: 200,
-                            memCacheHeight: 125,
-                            placeholder: (_, __) =>
-                                Container(color: const Color(0xFF1A1A1A)),
-                            errorWidget: (_, __, ___) => Container(
-                              color: const Color(0xFF1A1A1A),
-                              child: const Icon(
-                                Icons.broken_image,
-                                color: Colors.grey,
-                              ),
-                            ),
-                          )
-                        else
-                          Container(
-                            color: const Color(0xFF1A1A1A),
-                            child: const Icon(
-                              Icons.play_circle_outline,
-                              color: Colors.grey,
-                              size: 36,
-                            ),
-                          ),
-                        if (label != null && label.isNotEmpty) Positioned(
-                          right: 4,
-                          bottom: 4,
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 4,
-                              vertical: 1,
-                            ),
-                            decoration: BoxDecoration(
-                              color: Colors.black87,
-                              borderRadius: BorderRadius.circular(3),
-                            ),
-                            child: Text(
-                              label,
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 11,
-                                fontFeatures: [FontFeature.tabularFigures()],
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
+          child: grid
+              ? Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Expanded(child: _thumbnail(context, label)),
+                    Container(
+                      alignment: Alignment.topLeft,
+                      height: titleHeight(MediaQuery.textScalerOf(context)),
+                      padding: const EdgeInsets.fromLTRB(10, 8, 10, 7),
+                      child: title,
                     ),
-                  ),
-                  Expanded(
-                    child: Padding(
-                      padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
-                      child: Text(
-                        item.title,
-                        maxLines: 3,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          color: Color(0xFFEEEEEE),
-                          fontSize: 14,
-                          height: 1.3,
-                        ),
+                  ],
+                )
+              : LayoutBuilder(
+                  builder: (context, constraints) {
+                    final inset = old ? 0.0 : 9.0;
+                    final width = _listCoverWidth(
+                      constraints.maxWidth,
+                      old,
+                      widget.portrait,
+                    );
+                    return Padding(
+                      padding: EdgeInsets.all(inset),
+                      child: Row(
+                        crossAxisAlignment: old
+                            ? CrossAxisAlignment.start
+                            : CrossAxisAlignment.center,
+                        children: [
+                          SizedBox(
+                            width: width,
+                            height: width * (widget.portrait ? 4 / 3 : .63),
+                            child: ClipRRect(
+                              borderRadius: BorderRadius.circular(old ? 0 : 10),
+                              child: _thumbnail(context, label),
+                            ),
+                          ),
+                          Expanded(
+                            child: Padding(
+                              padding: EdgeInsets.fromLTRB(
+                                11,
+                                old ? 8 : 0,
+                                old ? 10 : 2,
+                                old ? 8 : 0,
+                              ),
+                              child: title,
+                            ),
+                          ),
+                        ],
                       ),
-                    ),
-                  ),
-                ],
-              );
-            },
-          ),
+                    );
+                  },
+                ),
         ),
       ),
     );
   }
+
+  static double titleHeight(TextScaler scaler) =>
+      (scaler.scale(14) * 2.7).ceilToDouble() + 17;
+
+  Widget _thumbnail(BuildContext context, String? label) {
+    final item = widget.item;
+    final colors = Theme.of(context).colorScheme;
+    final thumb = item.thumb;
+    final grid = widget.layout == VideoLayout.grid;
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        ColoredBox(color: colors.surfaceContainerHigh),
+        if (widget.coverBuilder != null)
+          widget.coverBuilder!(item)
+        else if (thumb != null && thumb.isNotEmpty)
+          CachedNetworkImage(
+            imageUrl: thumb,
+            httpHeaders: AppHttpHeaders.forMediaUrl(thumb, pageUrl: item.url),
+            fit: BoxFit.cover,
+            memCacheWidth: grid ? 400 : 260,
+            fadeInDuration: const Duration(milliseconds: 130),
+            errorWidget: (_, _, _) =>
+                Icon(Icons.broken_image_outlined, color: colors.outline),
+          )
+        else
+          Icon(
+            Icons.play_circle_outline_rounded,
+            color: colors.outline,
+            size: 32,
+          ),
+        if (item.score?.isNotEmpty == true)
+          Positioned(top: 6, right: 6, child: _badge(item.score!)),
+        if (widget.live)
+          Positioned(left: 6, top: 6, child: _badge('直播', live: true)),
+        if (label != null && label.isNotEmpty)
+          Positioned(
+            left: 5,
+            right: 5,
+            bottom: 5,
+            child: Align(
+              alignment: Alignment.bottomRight,
+              child: _badge(label),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _badge(String label, {bool live = false}) => DecoratedBox(
+    decoration: BoxDecoration(
+      color: live ? const Color(0xFFD91946) : const Color(0xC9000000),
+      borderRadius: BorderRadius.circular(6),
+    ),
+    child: Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+      child: Text(
+        label,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        textScaler: TextScaler.noScaling,
+        style: const TextStyle(
+          color: Colors.white,
+          fontSize: 11.5,
+          height: 1.2,
+          fontWeight: FontWeight.w600,
+          fontFeatures: [FontFeature.tabularFigures()],
+        ),
+      ),
+    ),
+  );
 }
+
+/// Directory and search use the same layout and keep their own paging logic.
+class VideoResults extends StatefulWidget {
+  const VideoResults({
+    super.key,
+    required this.items,
+    required this.onOpen,
+    required this.footer,
+    this.controller,
+    this.live = false,
+    this.coverBuilder,
+    this.portrait = false,
+    this.resolveDuration,
+    this.bottomPadding = 12,
+  });
+
+  final List<VideoItem> items;
+  final ValueChanged<int> onOpen;
+  final Widget footer;
+  final ScrollController? controller;
+  final bool live;
+  final Widget Function(VideoItem)? coverBuilder;
+  final bool portrait;
+  final Future<String?> Function(VideoItem)? resolveDuration;
+  final double bottomPadding;
+
+  @override
+  State<VideoResults> createState() => _VideoResultsState();
+}
+
+class _VideoResultsState extends State<VideoResults> {
+  final _ownController = ScrollController();
+  ScrollController get _scroll => widget.controller ?? _ownController;
+  ({int columns, double stride})? _geometry;
+
+  @override
+  void dispose() {
+    _ownController.dispose();
+    super.dispose();
+  }
+
+  // A pixel offset in the grid refers to a different video in the list.
+  // Anchor on the first visible row when changing presentation or rotating.
+  void _rememberGeometry(int columns, double stride) {
+    final previous = _geometry;
+    final next = (columns: columns, stride: stride);
+    _geometry = next;
+    if (previous == null || previous == next || !_scroll.hasClients) return;
+    final offset = _scroll.offset;
+    if (offset <= 6) return;
+    final index = ((offset - 6) / previous.stride).floor() * previous.columns;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _geometry != next || !_scroll.hasClients) return;
+      final target = index < columns ? 0.0 : 6 + (index ~/ columns) * stride;
+      _scroll.jumpTo(target.clamp(0, _scroll.position.maxScrollExtent));
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final layout = context.select<AppSettings?, VideoLayout>(
+      (settings) => settings?.appearance.videos ?? VideoLayout.original,
+    );
+    final scale = MediaQuery.textScalerOf(context);
+    final grid = layout == VideoLayout.grid;
+    final old = layout == VideoLayout.original;
+    Widget card(BuildContext context, int i) => VideoCard(
+      item: widget.items[i],
+      layout: layout,
+      live: widget.live,
+      coverBuilder: widget.coverBuilder,
+      portrait: widget.portrait,
+      onTap: () => widget.onOpen(i),
+      resolveDuration: widget.resolveDuration,
+    );
+    return LayoutBuilder(
+      builder: (context, size) {
+        const gap = 12.0;
+        final width = size.maxWidth - (old ? 16 : 24);
+        final minWidth = scale.scale(14) <= 18 ? 150.0 : 220.0;
+        final columns = grid
+            ? ((width + gap) / minWidth).floor().clamp(1, 4)
+            : 1;
+        final tileWidth = (width - gap * (columns - 1)) / columns;
+        final double height;
+        if (grid) {
+          height =
+              tileWidth * (widget.portrait ? 4 / 3 : .60) +
+              _VideoCardState.titleHeight(scale);
+        } else {
+          final thumb = _listCoverWidth(width, old, widget.portrait);
+          final coverHeight = thumb * (widget.portrait ? 4 / 3 : .63);
+          final textHeight = scale.scale(old ? 14 : 15) * 4 + (old ? 16 : 0);
+          height = math.max(coverHeight, textHeight) + (old ? 10 : 28);
+        }
+        _rememberGeometry(columns, height + (grid ? gap : 0));
+        return CustomScrollView(
+          controller: _scroll,
+          slivers: [
+            SliverPadding(
+              padding: EdgeInsets.fromLTRB(grid ? 12 : 0, 6, grid ? 12 : 0, 0),
+              sliver: grid
+                  ? SliverGrid.builder(
+                      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                        crossAxisCount: columns,
+                        crossAxisSpacing: gap,
+                        mainAxisSpacing: gap,
+                        mainAxisExtent: height,
+                      ),
+                      itemCount: widget.items.length,
+                      itemBuilder: card,
+                    )
+                  : SliverFixedExtentList.builder(
+                      itemExtent: height,
+                      itemCount: widget.items.length,
+                      itemBuilder: card,
+                    ),
+            ),
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: EdgeInsets.only(bottom: widget.bottomPadding),
+                child: widget.footer,
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+double _listCoverWidth(double available, bool original, bool portrait) =>
+    portrait ? 78 : (available * (original ? .40 : .39)).clamp(72.0, 152.0);

@@ -4,23 +4,26 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../models/video_item.dart';
-import '../services/site_tag_feed.dart';
+import '../services/app_settings.dart';
+import '../services/appearance.dart';
 import '../services/feed_list_cache.dart';
-import '../widgets/mirror_picker.dart';
 import '../services/generic_site_api.dart';
 import '../services/huangguo_api.dart';
 import '../services/mitao_api.dart';
 import '../services/phub_api.dart';
+import '../services/site_tag_feed.dart';
 import '../services/source_catalog.dart';
 import '../services/translator.dart';
 import '../services/xvideos_api.dart';
 import '../utils/playback_helpers.dart';
+import '../widgets/mirror_picker.dart';
 import '../widgets/site_logo.dart';
+import '../widgets/tag_navigation.dart';
 import '../widgets/video_card.dart';
 import 'search_feed_screen.dart';
 import 'video_feed_screen.dart';
 
-/// Compact category directory with a persistent tag rail and paged results.
+/// Paged results with switchable horizontal and sidebar tag navigation.
 class SiteTagDirectoryPage extends StatefulWidget {
   const SiteTagDirectoryPage({super.key, required this.site});
   final SiteDef site;
@@ -108,7 +111,9 @@ class _SiteTagDirectoryPageState extends State<SiteTagDirectoryPage> {
       // 切标签后新列表下一帧才挂载；keepScrollOffset 会把上一个标签的
       // 偏移恢复给它 —— 帧后强制回顶。
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted || !_scroll.hasClients) return;
+        if (!mounted || generation != _generation || !_scroll.hasClients) {
+          return;
+        }
         _scroll.jumpTo(0);
       });
       if (raw.isNotEmpty && widget.site.kind != SiteKind.live) {
@@ -213,279 +218,207 @@ class _SiteTagDirectoryPageState extends State<SiteTagDirectoryPage> {
       };
 
   Future<void> _chooseTag() async {
-    var query = '';
     final selected = await showModalBottomSheet<SiteTag>(
       context: context,
       isScrollControlled: true,
-      showDragHandle: true,
-      builder: (sheet) => Padding(
-        padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(sheet).bottom),
-        child: FractionallySizedBox(
-          heightFactor: .74,
-          child: StatefulBuilder(
-            builder: (context, update) {
-              final tags = _tags
-                  .where(
-                    (tag) =>
-                        tag.label.toLowerCase().contains(query) ||
-                        tag.id.toLowerCase().contains(query),
-                  )
-                  .toList();
-              return Column(
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
-                    child: TextField(
-                      onChanged: (value) =>
-                          update(() => query = value.trim().toLowerCase()),
-                      decoration: const InputDecoration(
-                        prefixIcon: Icon(Icons.search),
-                        hintText: '搜索标签',
-                        filled: true,
-                        border: OutlineInputBorder(
-                          borderSide: BorderSide.none,
-                          borderRadius: BorderRadius.all(Radius.circular(14)),
-                        ),
-                      ),
-                    ),
-                  ),
-                  Expanded(
-                    child: tags.isEmpty
-                        ? const Center(child: Text('没有匹配的标签'))
-                        : ListView.builder(
-                            itemCount: tags.length,
-                            itemBuilder: (_, i) => ListTile(
-                              leading: Icon(tags[i].icon),
-                              title: Text(tags[i].label),
-                              trailing: tags[i].id == _selected?.id
-                                  ? const Icon(Icons.check)
-                                  : null,
-                              onTap: () => Navigator.pop(sheet, tags[i]),
-                            ),
-                          ),
-                  ),
-                ],
-              );
-            },
-          ),
-        ),
-      ),
+      useSafeArea: true,
+      builder: (_) => TagChooser(tags: _tags, selected: _selected?.id),
     );
-    if (!mounted || selected == null || selected.id == _selected?.id) return;
-    await _select(selected);
+    if (!mounted || selected == null) return;
+    _selectIfChanged(selected);
+  }
+
+  void _selectIfChanged(SiteTag tag) {
+    if (tag.id != _selected?.id || _error != null) unawaited(_select(tag));
   }
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
-      appBar: AppBar(
-        automaticallyImplyLeading: true,
-        actions: [
-          IconButton(
-            tooltip: '搜索标签',
-            onPressed: _chooseTag,
-            icon: const Icon(Icons.search),
+    final style = context.select<AppSettings?, Appearance?>(
+      (s) => s?.appearance,
+    );
+    final horizontal = style?.tags == TagLayout.horizontal;
+    final grid = style?.videos == VideoLayout.grid;
+    final colors = Theme.of(context).colorScheme;
+    final navigation = TagNavigation(
+      tags: _tags,
+      selected: _selected?.id,
+      horizontal: horizontal,
+      onSelect: _selectIfChanged,
+      onBrowse: _chooseTag,
+    );
+    final results = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (_selected != null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(14, 6, 4, 0),
+            child: Row(
+              children: [
+                Expanded(
+                  child: LayoutBuilder(
+                    builder: (context, size) {
+                      final scaler = MediaQuery.textScalerOf(context);
+                      return Row(
+                        children: [
+                          Flexible(
+                            child: Text(
+                              _selected!.label,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 20,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                          ),
+                          if (_items.isNotEmpty &&
+                              size.maxWidth > scaler.scale(136)) ...[
+                            const SizedBox(width: 8),
+                            Text(
+                              '${_items.length} 条',
+                              style: TextStyle(
+                                fontSize: 13,
+                                color: colors.onSurfaceVariant,
+                              ),
+                            ),
+                          ],
+                        ],
+                      );
+                    },
+                  ),
+                ),
+                if (style != null)
+                  IconButton(
+                    tooltip: grid ? '切换图文列表' : '切换视频网格',
+                    onPressed: () => context.read<AppSettings>().setAppearance(
+                      style.copyWith(
+                        videos: grid ? VideoLayout.list : VideoLayout.grid,
+                      ),
+                    ),
+                    icon: Icon(
+                      grid ? Icons.view_list_rounded : Icons.grid_view_rounded,
+                      size: 22,
+                    ),
+                  ),
+                IconButton(
+                  tooltip: '刷新',
+                  onPressed: _loading ? null : () => _select(_selected!),
+                  icon: const Icon(Icons.refresh_rounded, size: 22),
+                ),
+              ],
+            ),
           ),
+        Expanded(child: _buildResults()),
+      ],
+    );
+    return Scaffold(
+      resizeToAvoidBottomInset: false,
+      appBar: AppBar(
+        titleSpacing: 4,
+        title: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SiteLogo(
+              site: widget.site,
+              size: 27,
+              local: style?.home != HomeLayout.original,
+            ),
+            const SizedBox(width: 8),
+            Flexible(
+              child: Text(
+                widget.site.name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          if (!horizontal)
+            IconButton(
+              tooltip: '搜索标签',
+              onPressed: _chooseTag,
+              icon: const Icon(Icons.search),
+            ),
           IconButton(
             icon: const Icon(Icons.language),
             tooltip: '切换域名',
             onPressed: () => showMirrorPickerSheet(context, widget.site),
           ),
         ],
-        title: Row(
-          children: [
-            SiteLogo(site: widget.site, size: 26),
-            const SizedBox(width: 8),
-            Expanded(child: Text('\u6807\u7b7e \u00b7 ${widget.site.name}')),
-          ],
-        ),
       ),
-      // 标签竖排靠左、可上下滑动，右侧显示所选标签的内容。
-      // （v2.8.26 恢复：v2.8.20 曾把窄屏改成顶部横排，用户要求改回。）
-      body: Row(
-        children: [
-          SizedBox(
-            width: (MediaQuery.sizeOf(context).width * .23).clamp(78.0, 128.0),
-            child: _buildTagRail(),
-          ),
-          const VerticalDivider(width: 1, color: Colors.white10),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                if (_selected != null)
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(14, 12, 12, 6),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            _selected!.label,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontSize: 20,
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-                        ),
-                        if (_items.isNotEmpty)
-                          Text(
-                            '${_items.length} 条',
-                            style: const TextStyle(color: Colors.white60),
-                          ),
-                        IconButton(
-                          tooltip: '刷新',
-                          onPressed: _loading
-                              ? null
-                              : () => _select(_selected!),
-                          icon: const Icon(Icons.refresh_rounded, size: 20),
-                        ),
-                      ],
-                    ),
-                  ),
-                Expanded(child: _buildResults()),
-              ],
-            ),
-          ),
-        ],
+      body: SafeArea(
+        top: false,
+        bottom: false,
+        child: horizontal
+            ? Column(
+                children: [
+                  navigation,
+                  Expanded(child: results),
+                ],
+              )
+            : Row(
+                children: [
+                  navigation,
+                  const VerticalDivider(width: 1),
+                  Expanded(child: results),
+                ],
+              ),
       ),
     );
   }
 
-  Widget _buildTagRail() => ListView.separated(
-    padding: EdgeInsets.fromLTRB(
-      8,
-      10,
-      8,
-      24 + MediaQuery.viewPaddingOf(context).bottom,
-    ),
-    itemCount: _tags.length,
-    separatorBuilder: (_, __) => const SizedBox(height: 7),
-    itemBuilder: (_, i) {
-      final tag = _tags[i];
-      final selected = tag.id == _selected?.id;
-      final accent = Theme.of(context).colorScheme.primary;
-      return InkWell(
-        borderRadius: BorderRadius.circular(12),
-        onTap: selected && _error == null ? null : () => _select(tag),
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 160),
-          constraints: const BoxConstraints(minHeight: 54),
-          padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 8),
-          decoration: BoxDecoration(
-            color: selected ? accent.withValues(alpha: .2) : Colors.transparent,
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(
-              color: selected
-                  ? accent.withValues(alpha: .55)
-                  : Colors.transparent,
-            ),
-          ),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(
-                selected ? tag.iconSelected : tag.icon,
-                size: 21,
-                color: selected ? accent : Colors.white60,
-              ),
-              const SizedBox(height: 3),
-              Text(
-                tag.label,
-                maxLines: 2,
-                textAlign: TextAlign.center,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 12,
-                  color: selected ? accent : Colors.white70,
-                  fontWeight: selected ? FontWeight.w600 : FontWeight.normal,
-                ),
-              ),
-            ],
-          ),
-        ),
-      );
-    },
-  );
-
   Widget _buildResults() {
-    if (_loading) {
-      return const Center(child: CircularProgressIndicator());
+    if (_loading || _selected == null) {
+      return const Center(child: CircularProgressIndicator.adaptive());
     }
+    final colors = Theme.of(context).colorScheme;
     if (_error != null) {
       return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(20),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
+              Icon(Icons.cloud_off_rounded, size: 36, color: colors.outline),
+              const SizedBox(height: 10),
               Text(
                 _error!,
                 textAlign: TextAlign.center,
-                style: const TextStyle(color: Colors.white60),
+                style: TextStyle(color: colors.onSurfaceVariant),
               ),
               const SizedBox(height: 14),
               FilledButton.icon(
-                onPressed: () {
-                  final tag = _selected;
-                  if (tag != null) {
-                    unawaited(_select(tag));
-                  }
-                },
+                onPressed: () => _select(_selected!),
                 icon: const Icon(Icons.refresh, size: 18),
-                label: const Text('\u91cd\u8bd5'),
-                style: FilledButton.styleFrom(
-                  backgroundColor: Theme.of(context).colorScheme.primary,
-                  foregroundColor: Colors.white,
-                ),
+                label: const Text('重试'),
               ),
             ],
           ),
         ),
       );
     }
-    if (_selected == null) {
-      return const Center(
-        child: Text(
-          '\u9009\u62e9\u6807\u7b7e\u67e5\u770b\u5185\u5bb9',
-          style: TextStyle(color: Colors.white54),
-        ),
-      );
-    }
-    return ListView.builder(
+    return VideoResults(
+      items: _items,
       controller: _scroll,
-      padding: EdgeInsets.only(
-        top: 6,
-        bottom: 24 + MediaQuery.viewPaddingOf(context).bottom,
+      live: widget.site.kind == SiteKind.live,
+      onOpen: _openPlayer,
+      bottomPadding: 18 + MediaQuery.viewPaddingOf(context).bottom,
+      resolveDuration: _durationResolver,
+      footer: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Center(
+          child: _loadingMore
+              ? const CircularProgressIndicator.adaptive()
+              : _hasMore
+              ? TextButton(onPressed: _loadMore, child: const Text('加载更多'))
+              : Text(
+                  '已没有更多内容',
+                  style: TextStyle(color: colors.onSurfaceVariant),
+                ),
+        ),
       ),
-      itemCount: _items.length + 1,
-      itemBuilder: (_, i) {
-        if (i == _items.length) {
-          if (_loadingMore) {
-            return const Padding(
-              padding: EdgeInsets.all(18),
-              child: Center(child: CircularProgressIndicator()),
-            );
-          }
-          return Padding(
-            padding: const EdgeInsets.all(18),
-            child: Center(
-              child: Text(
-                _hasMore
-                    ? '\u7ee7\u7eed\u4e0b\u6ed1\u52a0\u8f7d'
-                    : '\u5df2\u6ca1\u6709\u66f4\u591a\u5185\u5bb9',
-                style: const TextStyle(color: Colors.white38),
-              ),
-            ),
-          );
-        }
-        return VideoCard(
-          item: _items[i],
-          onTap: () => _openPlayer(i),
-          resolveDuration: _durationResolver,
-        );
-      },
     );
   }
 

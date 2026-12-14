@@ -1,62 +1,147 @@
+import 'package:flutter/cupertino.dart' show CupertinoSwitch;
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../services/layout_settings.dart';
 import '../services/source_catalog.dart';
+import '../widgets/site_logo.dart';
 
+/// Keep hidden cards in the reorderable list so enabling them restores their
+/// position. A card swiped away on Home can be added back independently.
 class HiddenSitesPage extends StatelessWidget {
   const HiddenSitesPage({super.key});
 
   @override
   Widget build(BuildContext context) {
     final layout = context.watch<LayoutSettings>();
-    final sites = layout.allManagedSites;
-    return Scaffold(
-      backgroundColor: const Color(0xFF121212),
-      appBar: AppBar(
-        title: const Text('隐藏网站'),
-        backgroundColor: const Color(0xFF1E1E1E),
-        foregroundColor: Colors.white,
+    final managed = layout.allManagedSites;
+    final live = managed.where((s) => s.kind == SiteKind.live);
+    final ordered = layout.enabledVideoIds
+        .map(SourceCatalog.byId)
+        .whereType<SiteDef>()
+        .toList();
+    final others = managed.where(
+      (s) => s.kind == SiteKind.video && !ordered.contains(s),
+    );
+    final theme = Theme.of(context);
+
+    Widget heading(String label) => Padding(
+      padding: const EdgeInsets.fromLTRB(10, 18, 10, 8),
+      child: Text(
+        label,
+        style: TextStyle(
+          fontSize: 14,
+          color: theme.colorScheme.onSurfaceVariant,
+        ),
       ),
-      body: sites.isEmpty
-          ? const Center(
-              child: Text('暂无网站', style: TextStyle(color: Colors.white54)))
-          : ListView.separated(
-              padding: const EdgeInsets.fromLTRB(8, 12, 8, 32),
-              itemCount: sites.length,
-              separatorBuilder: (_, __) =>
-                  const Divider(color: Colors.white12, height: 1),
-              itemBuilder: (_, index) {
-                final site = sites[index];
-                return SwitchListTile(
-                  value: !layout.isSiteHidden(site),
-                  activeThumbColor: const Color(0xFFFF6B35),
-                  secondary: Icon(
-                    site.kind == SiteKind.live
-                        ? Icons.live_tv
-                        : Icons.movie_outlined,
-                    color: Colors.white54,
+    );
+    Widget tile(SiteDef site, {int? index}) {
+      final removed =
+          site.kind == SiteKind.video && !site.custom && index == null;
+      final visible = !removed && !layout.isSiteHidden(site);
+      final isDefault = layout.liveSite?.id == site.id;
+      Future<void> change(bool show) async {
+        if (removed && show) await layout.toggleVideoSite(site.id, true);
+        final ok = await layout.setSiteHidden(site, !show);
+        if (!ok && context.mounted) {
+          ScaffoldMessenger.of(
+            context,
+          ).showSnackBar(const SnackBar(content: Text('至少保留一个视频站点')));
+        }
+      }
+
+      return Padding(
+        key: ValueKey(site.id),
+        padding: const EdgeInsets.only(bottom: 3),
+        child: Material(
+          color: theme.cardColor,
+          clipBehavior: Clip.antiAlias,
+          borderRadius: BorderRadius.circular(14),
+          child: Row(
+            children: [
+              Expanded(
+                child: ListTile(
+                  contentPadding: const EdgeInsets.only(left: 12, right: 4),
+                  horizontalTitleGap: 10,
+                  minLeadingWidth: 32,
+                  leading: SiteLogo(site: site, size: 32, local: true),
+                  title: Text(
+                    site.name,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
                   ),
-                  title: Text(site.name,
-                      style: const TextStyle(color: Colors.white)),
-                  subtitle: Text(
-                    site.kind == SiteKind.live ? '直播网站' : '点播网站',
-                    style: const TextStyle(color: Colors.white38, fontSize: 12),
+                  onTap: () => change(!visible),
+                ),
+              ),
+              if (site.kind == SiteKind.live && !site.custom)
+                IconButton(
+                  tooltip: isDefault ? '默认直播' : '设为默认直播',
+                  color: theme.colorScheme.primary,
+                  onPressed: visible ? () => layout.setLiveId(site.id) : null,
+                  icon: Icon(
+                    isDefault ? Icons.star_rounded : Icons.star_outline_rounded,
                   ),
-                  onChanged: (visible) async {
-                    final ok = await layout.setSiteHidden(site, !visible);
-                    if (!ok && context.mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(
-                          content: Text('至少保留一个视频站点'),
-                          duration: Duration(seconds: 2),
-                        ),
-                      );
-                    }
-                  },
-                );
-              },
-            ),
+                ),
+              Semantics(
+                label: '显示 ${site.name}',
+                child: CupertinoSwitch(
+                  key: ValueKey('visible_${site.id}'),
+                  value: visible,
+                  onChanged: change,
+                ),
+              ),
+              if (index != null)
+                ReorderableDragStartListener(
+                  index: index,
+                  child: const SizedBox.square(
+                    dimension: 48,
+                    child: Icon(
+                      Icons.drag_handle_rounded,
+                      semanticLabel: '拖动排序',
+                    ),
+                  ),
+                )
+              else
+                const SizedBox(width: 12),
+            ],
+          ),
+        ),
+      );
+    }
+
+    return Scaffold(
+      appBar: AppBar(title: const Text('管理平台')),
+      body: SafeArea(
+        top: false,
+        child: ReorderableListView.builder(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 28),
+          buildDefaultDragHandles: false,
+          header: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              heading('直播 · 点星标设置默认平台'),
+              for (final s in live) tile(s),
+              heading('点播 · 拖动右侧把手排序'),
+            ],
+          ),
+          itemCount: ordered.length,
+          itemBuilder: (_, i) => tile(ordered[i], index: i),
+          onReorderItem: (oldIndex, newIndex) {
+            final ids = ordered.map((s) => s.id).toList();
+            ids.insert(newIndex, ids.removeAt(oldIndex));
+            layout.setEnabledVideoIds(ids);
+          },
+          footer: others.isEmpty
+              ? null
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    heading('自定义和已移除的平台'),
+                    for (final s in others) tile(s),
+                  ],
+                ),
+        ),
+      ),
     );
   }
 }

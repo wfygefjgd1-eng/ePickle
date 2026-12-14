@@ -2,19 +2,47 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../utils/http_client.dart';
+import 'appearance.dart';
 
 /// Lightweight user prefs.
 class AppSettings extends ChangeNotifier {
   static const _classicKey = 'classic_theme';
-  bool _classic = false;
-  bool get classicTheme => _classic;
+  static const _appearanceKey = 'appearance_v1';
+  static const _expandedKey = 'home_show_all_platforms';
+  Appearance _appearance = const Appearance();
+  Appearance get appearance => _appearance;
+  bool get classicTheme => _appearance.tone == AppTone.orange;
+  bool _videoExpanded = false;
+  bool get videoExpanded => _videoExpanded;
 
-  Future<void> setClassicTheme(bool value) => _setBool(
-    _classicKey,
+  Future<void> setVideoExpanded(bool value) => _setBool(
+    _expandedKey,
     value,
-    current: _classic,
-    apply: (next) => _classic = next,
+    current: _videoExpanded,
+    apply: (next) => _videoExpanded = next,
   );
+
+  Future<void> setClassicTheme(bool value) => setAppearance(
+    appearance.copyWith(tone: value ? AppTone.orange : AppTone.blue),
+  );
+
+  Future<void> setAppearance(Appearance value) async {
+    final previous = _appearance;
+    final encoded = value.encode();
+    if (previous.encode() == encoded) return;
+    _appearance = value;
+    notifyListeners();
+    try {
+      final p = await SharedPreferences.getInstance();
+      if (await p.setString(_appearanceKey, encoded)) return;
+    } catch (_) {
+      // Roll back only if no newer selection has replaced this one.
+    }
+    if (identical(_appearance, value)) {
+      _appearance = previous;
+      notifyListeners();
+    }
+  }
 
   static const _kSkipIntro = 'skip_intro_10s';
   static const _kSkipIntroMinSec = 'skip_intro_min_sec';
@@ -114,7 +142,11 @@ class AppSettings extends ChangeNotifier {
   Future<void> load() async {
     try {
       final p = await SharedPreferences.getInstance();
-      _classic = p.getBool(_classicKey) ?? false;
+      _appearance = Appearance.decode(
+        p.getString(_appearanceKey),
+        legacyOrange: p.getBool(_classicKey),
+      );
+      _videoExpanded = p.getBool(_expandedKey) ?? false;
       _skipIntro = p.getBool(_kSkipIntro) ?? true;
       _muted = p.getBool(_kMuted) ?? false;
       _qualityCap = p.getInt(_kQualityCap) ?? 0;

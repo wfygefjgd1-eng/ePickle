@@ -5,6 +5,8 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../models/video_item.dart';
+import '../services/app_settings.dart';
+import '../services/appearance.dart';
 import '../services/huangguo_api.dart';
 import '../services/short_drama_api.dart';
 import '../services/source_catalog.dart';
@@ -12,6 +14,8 @@ import '../utils/hg_cover_log.dart';
 import '../utils/http_headers.dart';
 import '../utils/native_browser_http.dart';
 import '../utils/playback_helpers.dart';
+import '../widgets/site_search_bar.dart';
+import '../widgets/video_card.dart';
 import 'search_feed_screen.dart';
 
 /// 黄果短剧站内入口：仿站点 web 移动端样式
@@ -52,7 +56,9 @@ class _HuangGuoWebPageState extends State<HuangGuoWebPage> {
     ('rank', '排行榜'),
   ];
 
-  Color get _primary => const Color(0xFFFFD21C);
+  Color get _primary => Theme.of(context).brightness == Brightness.dark
+      ? const Color(0xFFFFD21C)
+      : Theme.of(context).colorScheme.primary;
   List<(String, String)> get _channels => _huangguoChannels;
   String get _siteTitle => '黄果短剧';
   ShortDramaApi get _api => context.read<HuangGuoApi>();
@@ -316,11 +322,16 @@ class _HuangGuoWebPageState extends State<HuangGuoWebPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: const Color(0xFF0D0D0D),
+      resizeToAvoidBottomInset: false,
+      appBar: SiteSearchBar(
+        title: _topicTitle ?? _topicPath ?? _siteTitle,
+        controller: _searchCtrl,
+        onSearch: _onSearch,
+      ),
       body: SafeArea(
+        top: false,
         child: Column(
           children: [
-            _buildHeader(),
             if (_topicPath == null) _buildNav(),
             Expanded(child: _buildBody()),
           ],
@@ -329,101 +340,12 @@ class _HuangGuoWebPageState extends State<HuangGuoWebPage> {
     );
   }
 
-  Widget _buildHeader() {
-    final topic = _topicPath != null;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(14, 8, 14, 4),
-      child: Row(
-        children: [
-          if (topic) ...[
-            InkWell(
-              borderRadius: BorderRadius.circular(18),
-              onTap: () => Navigator.of(context).pop(),
-              child: Padding(
-                padding: const EdgeInsets.all(6),
-                child: Icon(
-                  Icons.arrow_back_ios_new,
-                  color: _primary,
-                  size: 18,
-                ),
-              ),
-            ),
-            const SizedBox(width: 2),
-            Flexible(
-              child: Text(
-                _topicTitle ?? _topicPath ?? '',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  color: _primary,
-                  fontSize: 17,
-                  fontWeight: FontWeight.w700,
-                  letterSpacing: 0.5,
-                ),
-              ),
-            ),
-          ] else
-            Text(
-              _siteTitle,
-              style: TextStyle(
-                color: _primary,
-                fontSize: 21,
-                fontWeight: FontWeight.w800,
-                letterSpacing: 1,
-              ),
-            ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: TextField(
-              controller: _searchCtrl,
-              onSubmitted: _onSearch,
-              style: const TextStyle(color: Colors.white, fontSize: 13),
-              textInputAction: TextInputAction.search,
-              decoration: InputDecoration(
-                isDense: true,
-                hintText:
-                    '\u641c\u7d22\u4f60\u611f\u5174\u8da3\u7684\u5185\u5bb9',
-                hintStyle: const TextStyle(color: Colors.white30, fontSize: 13),
-                prefixIcon: const Icon(
-                  Icons.search,
-                  color: Colors.white30,
-                  size: 18,
-                ),
-                suffixIcon: _query.isEmpty
-                    ? null
-                    : IconButton(
-                        icon: const Icon(
-                          Icons.close,
-                          color: Colors.white38,
-                          size: 16,
-                        ),
-                        onPressed: () {
-                          _rememberCache();
-                          setState(() {
-                            _query = '';
-                            _searchCtrl.clear();
-                          });
-                          unawaited(_load());
-                        },
-                      ),
-                filled: true,
-                fillColor: const Color(0xFF1A1A1A),
-                contentPadding: const EdgeInsets.symmetric(vertical: 9),
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(20),
-                  borderSide: BorderSide.none,
-                ),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
   Widget _buildNav() {
     return SizedBox(
-      height: 42,
+      height: (MediaQuery.textScalerOf(context).scale(13) * 1.5 + 20).clamp(
+        48.0,
+        88.0,
+      ),
       child: ListView.separated(
         scrollDirection: Axis.horizontal,
         padding: const EdgeInsets.symmetric(horizontal: 14),
@@ -443,7 +365,9 @@ class _HuangGuoWebPageState extends State<HuangGuoWebPage> {
                   style: TextStyle(
                     fontSize: 13,
                     fontWeight: active ? FontWeight.w700 : FontWeight.w400,
-                    color: active ? _primary : Colors.white70,
+                    color: active
+                        ? _primary
+                        : Theme.of(context).colorScheme.onSurfaceVariant,
                   ),
                 ),
                 const SizedBox(height: 3),
@@ -472,30 +396,29 @@ class _HuangGuoWebPageState extends State<HuangGuoWebPage> {
     }
     if (_error != null) {
       return Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Icon(
-              Icons.cloud_off_outlined,
-              color: Colors.white30,
-              size: 40,
-            ),
-            const SizedBox(height: 10),
-            Text(
-              _error!,
-              style: const TextStyle(color: Colors.white38, fontSize: 13),
-              textAlign: TextAlign.center,
-            ),
-            const SizedBox(height: 14),
-            OutlinedButton(
-              onPressed: () => unawaited(_load()),
-              style: OutlinedButton.styleFrom(
-                foregroundColor: _primary,
-                side: BorderSide(color: _primary),
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.cloud_off_outlined, size: 40),
+              const SizedBox(height: 10),
+              Text(
+                _error!,
+                style: const TextStyle(fontSize: 13),
+                textAlign: TextAlign.center,
               ),
-              child: const Text('\u91cd\u8bd5'),
-            ),
-          ],
+              const SizedBox(height: 14),
+              OutlinedButton(
+                onPressed: () => unawaited(_load()),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: _primary,
+                  side: BorderSide(color: _primary),
+                ),
+                child: const Text('\u91cd\u8bd5'),
+              ),
+            ],
+          ),
         ),
       );
     }
@@ -503,8 +426,21 @@ class _HuangGuoWebPageState extends State<HuangGuoWebPage> {
       return const Center(
         child: Text(
           '\u6ca1\u6709\u627e\u5230\u76f8\u5173\u5185\u5bb9',
-          style: TextStyle(color: Colors.white38, fontSize: 13),
+          style: TextStyle(fontSize: 13),
         ),
+      );
+    }
+    final layout = context.select<AppSettings?, VideoLayout?>(
+      (s) => s?.appearance.videos,
+    );
+    if (layout != null && layout != VideoLayout.original) {
+      return VideoResults(
+        controller: _scroll,
+        items: _items,
+        onOpen: _openPlayer,
+        coverBuilder: _buildCover,
+        portrait: true,
+        footer: _buildFooter(),
       );
     }
     return CustomScrollView(
@@ -548,7 +484,10 @@ class _HuangGuoWebPageState extends State<HuangGuoWebPage> {
                     Positioned(
                       top: 6,
                       right: 6,
-                      child: _badge(item.score!, color: _primary),
+                      child: _badge(
+                        item.score!,
+                        color: const Color(0xFFFFD21C),
+                      ),
                     ),
                   if (item.badge != null)
                     Positioned(
@@ -567,11 +506,7 @@ class _HuangGuoWebPageState extends State<HuangGuoWebPage> {
               item.title,
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
-                color: Colors.white,
-                fontSize: 13,
-                height: 1.3,
-              ),
+              style: const TextStyle(fontSize: 13, height: 1.3),
             ),
           ),
         ],
@@ -589,11 +524,11 @@ class _HuangGuoWebPageState extends State<HuangGuoWebPage> {
 
   Widget _coverPlaceholder() {
     return Container(
-      color: const Color(0xFF141414),
-      child: const Center(
+      color: Theme.of(context).colorScheme.surfaceContainerHigh,
+      child: Center(
         child: Icon(
           Icons.movie_creation_outlined,
-          color: Colors.white24,
+          color: Theme.of(context).colorScheme.outline,
           size: 28,
         ),
       ),
@@ -635,7 +570,7 @@ class _HuangGuoWebPageState extends State<HuangGuoWebPage> {
           _hasMore
               ? '\u7ee7\u7eed\u6ed1\u52a8\u52a0\u8f7d'
               : '\u5df2\u6ca1\u6709\u66f4\u591a\u5185\u5bb9',
-          style: const TextStyle(color: Colors.white30, fontSize: 12),
+          style: const TextStyle(fontSize: 12),
         ),
       ),
     );
@@ -744,10 +679,14 @@ class _HgCoverState extends State<_HgCover> {
         cacheWidth: 320,
         errorBuilder: (_, __, ___) {
           HgCoverLog.add('cover decode error: ${widget.url}');
-          return const ColoredBox(color: Color(0xFF141414));
+          return ColoredBox(
+            color: Theme.of(context).colorScheme.surfaceContainerHigh,
+          );
         },
       );
     }
-    return const ColoredBox(color: Color(0xFF141414));
+    return ColoredBox(
+      color: Theme.of(context).colorScheme.surfaceContainerHigh,
+    );
   }
 }

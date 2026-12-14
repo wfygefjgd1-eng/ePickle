@@ -63,9 +63,12 @@ class _SkipIntroGroupState extends State<_SkipIntroGroup> {
   }
 
   /// 分钟档输入：允许小数（"1.5" → 90 秒），按秒四舍五入后写回。
-  void _applyMinutes(TextEditingController c, Future<void> Function(int) setter) {
-    final v = double.tryParse(c.text.trim());
-    if (v == null || v <= 0) return;
+  void _applyMinutes(
+    TextEditingController c,
+    Future<void> Function(int) setter,
+  ) {
+    final v = double.tryParse(c.text.trim().replaceAll(',', '.'));
+    if (v == null || !(v * 60).isFinite || v <= 0) return;
     // ignore: unawaited_futures
     setter((v * 60).round());
   }
@@ -81,88 +84,71 @@ class _SkipIntroGroupState extends State<_SkipIntroGroup> {
   void _onSecChanged(int index, TextEditingController c) =>
       _apply(c, (v) => widget.settings.setSkipTierSec(index, v));
 
-  Widget _tierRow(int index) {
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.center,
-      children: [
-        const Text('超过', style: TextStyle(color: Colors.white54, fontSize: 12)),
-        const SizedBox(width: 6),
-        SizedBox(
-          width: 64,
-          child: _NumField(
-            controller: _atCtrls[index],
-            label: '',
-            hint: index == 0 ? '秒' : '分钟',
-            onChanged: (c) => _onAtChanged(index, c),
-          ),
-        ),
-        const SizedBox(width: 6),
-        Text(
-          index == 0 ? '秒' : '分钟',
-          style: const TextStyle(color: Colors.white54, fontSize: 12),
-        ),
-        const SizedBox(width: 8),
-        const Text('跳过', style: TextStyle(color: Colors.white54, fontSize: 12)),
-        const SizedBox(width: 6),
-        SizedBox(
-          width: 64,
-          child: _NumField(
-            controller: _secCtrls[index],
-            label: '',
-            hint: '秒',
-            onChanged: (c) => _onSecChanged(index, c),
-          ),
-        ),
-        const SizedBox(width: 6),
-        const Text('秒', style: TextStyle(color: Colors.white54, fontSize: 12)),
-      ],
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final s = widget.settings;
-    final tiers = s.skipIntroTiers;
+    final colors = Theme.of(context).colorScheme;
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        InkWell(
-          onTap: () => setState(() => _expanded = !_expanded),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
-            child: Row(
-              children: [
-                Switch(
-                  activeThumbColor: const Color(0xFFFF6B35),
-                  value: s.skipIntro,
-                  onChanged: s.setSkipIntro,
+        Row(
+          children: [
+            Expanded(
+              child: ListTile(
+                onTap: () => setState(() => _expanded = !_expanded),
+                title: const Text('跳过片头'),
+                subtitle: Text(_expanded ? '收起规则' : '查看分档规则'),
+                trailing: AnimatedRotation(
+                  turns: _expanded ? .5 : 0,
+                  duration: const Duration(milliseconds: 180),
+                  child: const Icon(Icons.expand_more),
                 ),
-                const SizedBox(width: 14),
-                const Expanded(
-                  child: Text('跳过片头', style: TextStyle(color: Colors.white)),
-                ),
-                Icon(
-                  _expanded ? Icons.expand_less : Icons.expand_more,
-                  color: Colors.white38,
-                ),
-              ],
+              ),
             ),
-          ),
+            Semantics(
+              label: '启用跳过片头',
+              child: CupertinoSwitch(
+                value: s.skipIntro,
+                onChanged: s.setSkipIntro,
+              ),
+            ),
+            const SizedBox(width: 16),
+          ],
         ),
         if (_expanded)
           Padding(
-            padding: const EdgeInsets.fromLTRB(20, 0, 20, 10),
+            padding: const EdgeInsets.fromLTRB(16, 2, 16, 14),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text(
-                  '规则：视频时长超过对应档位即跳过该档秒数，取满足的最大档；不足 45 秒不跳。',
-                  style: TextStyle(color: Colors.white38, fontSize: 11),
+                Text(
+                  '按视频时长选择符合条件的最高档。不足 ${s.skipIntroMinSec} 秒时不跳过。',
+                  style: TextStyle(
+                    color: colors.onSurfaceVariant,
+                    fontSize: 13,
+                  ),
                 ),
-                const SizedBox(height: 8),
-                for (var i = 0; i < tiers.length; i++) ...[
-                  if (i > 0) const SizedBox(height: 8),
-                  _tierRow(i),
+                for (var i = 0; i < _atCtrls.length; i++) ...[
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: _NumField(
+                          controller: _atCtrls[i],
+                          label: i == 0 ? '超过（秒）' : '超过（分钟）',
+                          onChanged: (c) => _onAtChanged(i, c),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: _NumField(
+                          controller: _secCtrls[i],
+                          label: '跳过（秒）',
+                          onChanged: (c) => _onSecChanged(i, c),
+                        ),
+                      ),
+                    ],
+                  ),
                 ],
               ],
             ),

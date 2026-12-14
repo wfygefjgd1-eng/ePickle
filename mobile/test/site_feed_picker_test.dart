@@ -1,17 +1,18 @@
+import 'package:epickle/models/video_item.dart';
+import 'package:epickle/screens/site_feed_page.dart';
+import 'package:epickle/services/feed_list_cache.dart';
+import 'package:epickle/services/generic_site_api.dart';
+import 'package:epickle/services/huangguo_api.dart';
+import 'package:epickle/services/mirror_ranker.dart';
+import 'package:epickle/services/mitao_api.dart';
+import 'package:epickle/services/phub_api.dart';
+import 'package:epickle/services/source_catalog.dart';
+import 'package:epickle/services/xvideos_api.dart';
+import 'package:epickle/widgets/video_card.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:epickle/screens/site_feed_page.dart';
-import 'package:epickle/models/video_item.dart';
-import 'package:epickle/services/feed_list_cache.dart';
-import 'package:epickle/services/generic_site_api.dart';
-import 'package:epickle/services/phub_api.dart';
-import 'package:epickle/services/xvideos_api.dart';
-import 'package:epickle/services/mitao_api.dart';
-import 'package:epickle/services/huangguo_api.dart';
-import 'package:epickle/services/mirror_ranker.dart';
-import 'package:epickle/services/source_catalog.dart';
 
 void main() {
   test('all built-in directories have unique keys and readable labels', () {
@@ -69,7 +70,7 @@ void main() {
       expect(FeedListCache.take(key), isNull);
       final scrollable = tester.state<ScrollableState>(
         find.descendant(
-          of: find.byType(ListView).last,
+          of: find.byType(VideoResults),
           matching: find.byType(Scrollable),
         ),
       );

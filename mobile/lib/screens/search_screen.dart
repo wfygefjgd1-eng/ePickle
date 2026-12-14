@@ -243,7 +243,8 @@ class _SearchScreenState extends State<SearchScreen> {
             // site-specific parser branches AND mirror failover (instead of
             // degrading to a synthetic custom-site detail query). Langmei 系
             // 详情解析同样需要站点配置（域名/AES 密钥）。
-            site: source == SearchSource.generic || source == SearchSource.langmei
+            site:
+                source == SearchSource.generic || source == SearchSource.langmei
                 ? site
                 : null,
             onLoadMore: () async {
@@ -286,121 +287,126 @@ class _SearchScreenState extends State<SearchScreen> {
     final err = activeSite == null ? null : _error[activeSite.id];
     final canPop = Navigator.of(context).canPop();
 
+    final keyboard = MediaQuery.viewInsetsOf(context).bottom;
+    final compactSearch =
+        keyboard > 0 && MediaQuery.sizeOf(context).height - keyboard < 180;
     return Scaffold(
-      backgroundColor: const Color(0xFF121212),
       resizeToAvoidBottomInset: true,
-      appBar: AppBar(
-        automaticallyImplyLeading: canPop,
-        title: const Text('搜索'),
-        backgroundColor: const Color(0xFF1E1E1E),
-        foregroundColor: Colors.white,
-      ),
-      body: Column(
-        verticalDirection: VerticalDirection.up,
-        children: [
-          Expanded(
-            child: LayoutBuilder(
-              builder: (context, constraints) {
-                final compact = constraints.maxWidth < 600;
-                final results = _buildResultsBody(
-                  activeSite,
-                  items,
-                  loading,
-                  err,
-                );
-                if (compact) {
-                  return Column(
+      appBar: compactSearch
+          ? null
+          : AppBar(automaticallyImplyLeading: canPop, title: const Text('搜索')),
+      body: SafeArea(
+        top: compactSearch,
+        bottom: false,
+        child: Column(
+          verticalDirection: VerticalDirection.up,
+          children: [
+            Expanded(
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final compact = constraints.maxWidth < 600;
+                  final results = _buildResultsBody(
+                    activeSite,
+                    items,
+                    loading,
+                    err,
+                  );
+                  if (compact) {
+                    final height =
+                        MediaQuery.textScalerOf(context).scale(12) * 2.6 + 44;
+                    if (constraints.maxHeight < height + 1) {
+                      return const SizedBox.shrink();
+                    }
+                    return Column(
+                      children: [
+                        SizedBox(
+                          key: const ValueKey('compact_site_selector'),
+                          height: height,
+                          child: _buildSiteSelector(
+                            sites,
+                            activeSite,
+                            horizontal: true,
+                          ),
+                        ),
+                        const Divider(height: 1),
+                        Expanded(child: results),
+                      ],
+                    );
+                  }
+                  return Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       SizedBox(
-                        key: const ValueKey('compact_site_selector'),
-                        height: 72,
+                        width: 108,
                         child: _buildSiteSelector(
                           sites,
                           activeSite,
-                          horizontal: true,
+                          horizontal: false,
                         ),
                       ),
-                      const Divider(height: 1, color: Colors.white12),
+                      const VerticalDivider(width: 1),
                       Expanded(child: results),
                     ],
                   );
-                }
-                return Row(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    SizedBox(
-                      width: 108,
-                      child: _buildSiteSelector(
-                        sites,
-                        activeSite,
-                        horizontal: false,
-                      ),
-                    ),
-                    const VerticalDivider(width: 1, color: Colors.white12),
-                    Expanded(child: results),
-                  ],
-                );
-              },
+                },
+              ),
             ),
-          ),
-          SafeArea(
-            top: false,
-            child: Material(
-              color: const Color(0xFF1E1E1E),
-              elevation: 8,
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: _controller,
-                        focusNode: _focus,
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 15,
-                        ),
-                        textInputAction: TextInputAction.search,
-                        onSubmitted: (_) => _runAll(),
-                        decoration: InputDecoration(
-                          hintText: '搜索全部已启用网站',
-                          hintStyle: const TextStyle(color: Colors.white38),
-                          filled: true,
-                          fillColor: const Color(0xFF2A2A2A),
-                          isDense: true,
-                          border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(24),
-                            borderSide: BorderSide.none,
-                          ),
-                          contentPadding: const EdgeInsets.symmetric(
-                            horizontal: 16,
-                            vertical: 12,
-                          ),
-                          prefixIcon: const Icon(
-                            Icons.search,
-                            color: Colors.white38,
-                            size: 20,
+            SafeArea(
+              top: false,
+              child: Material(
+                color: Theme.of(context).colorScheme.surface,
+                elevation: 0,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: _controller,
+                          focusNode: _focus,
+                          style: const TextStyle(fontSize: 15),
+                          textInputAction: TextInputAction.search,
+                          onSubmitted: (_) => _runAll(),
+                          decoration: InputDecoration(
+                            hintText: '搜索全部已启用网站',
+
+                            filled: true,
+
+                            isDense: true,
+                            border: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(24),
+                              borderSide: BorderSide.none,
+                            ),
+                            contentPadding: const EdgeInsets.symmetric(
+                              horizontal: 16,
+                              vertical: 12,
+                            ),
+                            prefixIcon: const Icon(Icons.search, size: 20),
                           ),
                         ),
                       ),
-                    ),
-                    const SizedBox(width: 8),
-                    IconButton.filled(
-                      style: IconButton.styleFrom(
-                        backgroundColor: Theme.of(context).colorScheme.primary,
-                        foregroundColor: Colors.white,
-                        minimumSize: const Size(48, 48),
+                      const SizedBox(width: 8),
+                      IconButton.filled(
+                        style: IconButton.styleFrom(
+                          backgroundColor: Theme.of(
+                            context,
+                          ).colorScheme.primary,
+                          foregroundColor: Theme.of(
+                            context,
+                          ).colorScheme.onPrimary,
+                          minimumSize: const Size(48, 48),
+                        ),
+                        onPressed: _runAll,
+                        tooltip: '搜索',
+                        icon: const Icon(Icons.search),
                       ),
-                      onPressed: _runAll,
-                      tooltip: '搜索',
-                      icon: const Icon(Icons.search),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -411,7 +417,7 @@ class _SearchScreenState extends State<SearchScreen> {
     required bool horizontal,
   }) {
     return Material(
-      color: const Color(0xFF1A1A1A),
+      color: Theme.of(context).scaffoldBackgroundColor,
       child: ListView.builder(
         scrollDirection: horizontal ? Axis.horizontal : Axis.vertical,
         padding: EdgeInsets.symmetric(
@@ -425,7 +431,7 @@ class _SearchScreenState extends State<SearchScreen> {
           final count = (_results[site.id] ?? []).length;
           final busy = _loading[site.id] ?? false;
           return SizedBox(
-            width: horizontal ? 82 : null,
+            width: horizontal ? 128 : null,
             child: InkWell(
               borderRadius: horizontal ? BorderRadius.circular(8) : null,
               onTap: () => setState(() => _activeSiteId = site.id),
@@ -436,14 +442,16 @@ class _SearchScreenState extends State<SearchScreen> {
                 ),
                 decoration: BoxDecoration(
                   color: selected
-                      ? Theme.of(context).colorScheme.primary.withValues(alpha: .16)
+                      ? Theme.of(
+                          context,
+                        ).colorScheme.primary.withValues(alpha: .16)
                       : Colors.transparent,
                   borderRadius: horizontal ? BorderRadius.circular(8) : null,
                 ),
                 child: horizontal
                     ? Row(
                         children: [
-                          SiteLogo(site: site, size: 28),
+                          SiteLogo(site: site, size: 32, local: true),
                           const SizedBox(width: 6),
                           Expanded(
                             child: _buildSiteStatus(
@@ -457,7 +465,7 @@ class _SearchScreenState extends State<SearchScreen> {
                       )
                     : Column(
                         children: [
-                          SiteLogo(site: site, size: 36),
+                          SiteLogo(site: site, size: 36, local: true),
                           const SizedBox(height: 6),
                           _buildSiteStatus(site, selected, busy, count),
                         ],
@@ -479,8 +487,10 @@ class _SearchScreenState extends State<SearchScreen> {
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
           style: TextStyle(
-            color: selected ? Theme.of(context).colorScheme.primary : Colors.white70,
-            fontSize: 11,
+            color: selected
+                ? Theme.of(context).colorScheme.primary
+                : Theme.of(context).colorScheme.onSurfaceVariant,
+            fontSize: 13,
             fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
           ),
         ),
@@ -489,14 +499,15 @@ class _SearchScreenState extends State<SearchScreen> {
           const SizedBox(
             width: 10,
             height: 10,
-            child: CircularProgressIndicator(
-              strokeWidth: 1.5,
-            ),
+            child: CircularProgressIndicator(strokeWidth: 1.5),
           )
         else if (count > 0)
           Text(
             '$count',
-            style: const TextStyle(color: Colors.white38, fontSize: 10),
+            style: TextStyle(
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
+              fontSize: 11,
+            ),
           )
         else
           const SizedBox(height: 10),
@@ -511,18 +522,21 @@ class _SearchScreenState extends State<SearchScreen> {
     String? err,
   ) {
     if (site == null) {
-      return const Center(
-        child: Text('暂无已启用网站', style: TextStyle(color: Colors.grey)),
+      return Center(
+        child: Text(
+          '暂无已启用网站',
+          style: TextStyle(
+            color: Theme.of(context).colorScheme.onSurfaceVariant,
+          ),
+        ),
       );
     }
     if (loading && items.isEmpty) {
-      return const Center(
-        child: CircularProgressIndicator(),
-      );
+      return const Center(child: CircularProgressIndicator());
     }
     if (err != null && items.isEmpty) {
       return Center(
-        child: Padding(
+        child: SingleChildScrollView(
           padding: const EdgeInsets.all(20),
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -530,7 +544,10 @@ class _SearchScreenState extends State<SearchScreen> {
               Text(
                 err,
                 textAlign: TextAlign.center,
-                style: const TextStyle(color: Colors.redAccent, fontSize: 13),
+                style: TextStyle(
+                  color: Theme.of(context).colorScheme.error,
+                  fontSize: 14,
+                ),
               ),
               const SizedBox(height: 12),
               FilledButton(
@@ -556,7 +573,9 @@ class _SearchScreenState extends State<SearchScreen> {
       return Center(
         child: Text(
           _lastQuery.isEmpty ? '输入关键词，遍历已启用网站' : '${site.name} 暂无结果',
-          style: const TextStyle(color: Colors.grey),
+          style: TextStyle(
+            color: Theme.of(context).colorScheme.onSurfaceVariant,
+          ),
         ),
       );
     }
@@ -568,43 +587,32 @@ class _SearchScreenState extends State<SearchScreen> {
         }
         return false;
       },
-      child: ListView.builder(
-        itemCount: items.length + 1,
-        itemBuilder: (_, i) {
-          if (i == items.length) {
-            return Padding(
-              padding: const EdgeInsets.all(16),
-              child: Center(
-                child: loading
-                    ? const SizedBox(
-                        width: 24,
-                        height: 24,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2,
-                        ),
-                      )
-                    : Text(
-                        hasMore ? '上拉加载更多' : '没有更多了',
-                        style: const TextStyle(
-                          color: Colors.white38,
-                          fontSize: 12,
-                        ),
-                      ),
-              ),
-            );
-          }
-          return VideoCard(
-            item: items[i],
-            onTap: () => _openFeed(site, i),
-            resolveDuration: (site.parserId ?? site.id) == 'fangsung'
-                ? (item) =>
-                      context.read<GenericSiteApi>().resolveFeedDuration(
-                        site,
-                        item,
-                      )
-                : null,
-          );
-        },
+      child: VideoResults(
+        key: ValueKey(site.id),
+        items: items,
+        onOpen: (i) => _openFeed(site, i),
+        resolveDuration: (site.parserId ?? site.id) == 'fangsung'
+            ? (item) =>
+                  context.read<GenericSiteApi>().resolveFeedDuration(site, item)
+            : null,
+        footer: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Center(
+            child: loading
+                ? const CircularProgressIndicator.adaptive()
+                : hasMore
+                ? TextButton(
+                    onPressed: () => _loadMore(site),
+                    child: const Text('加载更多'),
+                  )
+                : Text(
+                    '没有更多了',
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+          ),
+        ),
       ),
     );
   }

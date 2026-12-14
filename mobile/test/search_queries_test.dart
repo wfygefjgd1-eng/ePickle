@@ -7,6 +7,7 @@ import 'package:epickle/services/layout_settings.dart';
 import 'package:epickle/services/phub_api.dart';
 import 'package:epickle/services/source_catalog.dart';
 import 'package:epickle/services/translator.dart';
+import 'package:epickle/widgets/video_card.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
@@ -71,7 +72,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(chinese.requests.last, ('关键词', 1));
     final list = tester.state<ScrollableState>(find.descendant(
-      of: find.byType(ListView).last,
+      of: find.byType(VideoResults),
       matching: find.byType(Scrollable),
     ));
     list.position.jumpTo(list.position.maxScrollExtent);

@@ -26,7 +26,10 @@ class _AppVersionLabelState extends State<_AppVersionLabel> {
     if (_label.isEmpty) return const SizedBox.shrink();
     return Text(
       _label,
-      style: const TextStyle(color: Colors.white24, fontSize: 11),
+      style: TextStyle(
+        color: Theme.of(context).colorScheme.onSurfaceVariant,
+        fontSize: 13,
+      ),
     );
   }
 }
@@ -41,8 +44,7 @@ Future<void> _showAddSiteDialog(
     context: context,
     builder: (dialogContext) => StatefulBuilder(
       builder: (context, setState) => AlertDialog(
-        backgroundColor: const Color(0xFF2A2A2A),
-        title: const Text('添加网站', style: TextStyle(color: Colors.white)),
+        title: const Text('添加网站'),
         content: ConstrainedBox(
           constraints: BoxConstraints(
             maxHeight: MediaQuery.sizeOf(context).height * 0.62,
@@ -54,23 +56,16 @@ Future<void> _showAddSiteDialog(
                 TextField(
                   controller: urlController,
                   keyboardType: TextInputType.url,
-                  style: const TextStyle(color: Colors.white),
                   decoration: const InputDecoration(
                     labelText: '网站地址',
                     hintText: 'example.com',
-                    labelStyle: TextStyle(color: Colors.white70),
-                    hintStyle: TextStyle(color: Colors.white38),
                   ),
                 ),
                 const SizedBox(height: 14),
                 DropdownButtonFormField<String>(
+                  isExpanded: true,
                   initialValue: parser,
-                  dropdownColor: const Color(0xFF3A3A3A),
-                  style: const TextStyle(color: Colors.white),
-                  decoration: const InputDecoration(
-                    labelText: '解析方式',
-                    labelStyle: TextStyle(color: Colors.white70),
-                  ),
+                  decoration: const InputDecoration(labelText: '解析方式'),
                   items: const [
                     DropdownMenuItem(
                       value: 'generic_vod',
@@ -146,8 +141,10 @@ Future<void> _showAddSiteDialog(
               final raw = urlController.text.trim();
               // 不能用 startsWith('http') 判 scheme：httpbin.org 这类域名会被
               // 误当已带协议头解析（host 为空）而提示"无效地址"。
-              final hasScheme =
-                  RegExp(r'^https?://', caseSensitive: false).hasMatch(raw);
+              final hasScheme = RegExp(
+                r'^https?://',
+                caseSensitive: false,
+              ).hasMatch(raw);
               final uri = Uri.tryParse(hasScheme ? raw : 'https://$raw');
               if (uri == null || uri.host.isEmpty || uri.scheme != 'https') {
                 ScaffoldMessenger.of(context).showSnackBar(
@@ -182,17 +179,13 @@ Future<void> _showHuangguoDomainDialog(
   await showDialog<void>(
     context: context,
     builder: (dialogContext) => AlertDialog(
-      backgroundColor: const Color(0xFF2A2A2A),
-      title: const Text('黄果短剧域名', style: TextStyle(color: Colors.white)),
+      title: const Text('黄果短剧域名'),
       content: TextField(
         controller: controller,
         keyboardType: TextInputType.url,
-        style: const TextStyle(color: Colors.white),
         decoration: const InputDecoration(
           labelText: '域名',
-          hintText: 'huangguoai.com',
-          labelStyle: TextStyle(color: Colors.white70),
-          hintStyle: TextStyle(color: Colors.white38),
+          hintText: 'huangguoai.io',
         ),
       ),
       actions: [

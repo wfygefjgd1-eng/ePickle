@@ -5,8 +5,12 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../models/video_item.dart';
+import '../services/app_settings.dart';
+import '../services/appearance.dart';
 import '../services/langmei_api.dart';
 import '../services/source_catalog.dart';
+import '../widgets/site_search_bar.dart';
+import '../widgets/video_card.dart';
 import 'search_feed_screen.dart';
 
 /// 浪妹系站点站内入口（浪妹视频 / 要发发视频，同一套 Vue 模板）：
@@ -34,8 +38,7 @@ class _PageCache {
 }
 
 class _LangmeiPageState extends State<LangmeiPage> {
-  static const _bg = Color(0xFF0D0D0D);
-  static const _panel = Color(0xFF191919);
+  Color get _panel => Theme.of(context).colorScheme.surface;
   static const _homeTab = 'home';
 
   final _scroll = ScrollController();
@@ -58,7 +61,7 @@ class _LangmeiPageState extends State<LangmeiPage> {
   String? _error;
   int _generation = 0;
 
-  Color get _theme => Color(widget.site.color);
+  Color get _theme => Theme.of(context).colorScheme.primary;
 
   @override
   void initState() {
@@ -218,7 +221,9 @@ class _LangmeiPageState extends State<LangmeiPage> {
         // 首页聚合接口无分页，其余列表按返回量续抓。
         _hasMore = list.isNotEmpty && tab != _homeTab;
         _loading = false;
-        if (list.isEmpty) _error = '\u6682\u65e0\u53ef\u64ad\u653e\u7684\u5185\u5bb9';
+        if (list.isEmpty) {
+          _error = '\u6682\u65e0\u53ef\u64ad\u653e\u7684\u5185\u5bb9';
+        }
       });
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted || !_scroll.hasClients) return;
@@ -323,11 +328,17 @@ class _LangmeiPageState extends State<LangmeiPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: _bg,
+      resizeToAvoidBottomInset: false,
+      appBar: SiteSearchBar(
+        title: widget.site.name,
+        controller: _searchCtrl,
+        onSearch: _onSearch,
+        onPrivacy: _showPrivacyDialog,
+      ),
       body: SafeArea(
+        top: false,
         child: Column(
           children: [
-            _buildHeader(),
             _buildTabs(),
             if (_tab != _homeTab && _query.isEmpty) ...[
               if (_selectedType?.children.isNotEmpty ?? false) _buildSubChips(),
@@ -347,114 +358,18 @@ class _LangmeiPageState extends State<LangmeiPage> {
     return null;
   }
 
-  // ── 顶栏：站名（末二字主题色）+ 右上搜索框 + 隐私会话按钮 ─────────────
-
-  Widget _buildHeader() {
-    final name = widget.site.name;
-    final suffix = '\u89c6\u9891'; // 视频
-    final hasSuffix = name.endsWith(suffix) && name.length > suffix.length;
-    return Container(
-      color: _panel,
-      padding: const EdgeInsets.fromLTRB(12, 8, 8, 6),
-      child: Row(
-        children: [
-          if (hasSuffix)
-            Text.rich(
-              TextSpan(
-                children: [
-                  TextSpan(
-                    text: name.substring(0, name.length - suffix.length),
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 18,
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: 0.5,
-                    ),
-                  ),
-                  TextSpan(
-                    text: suffix,
-                    style: TextStyle(
-                      color: _theme,
-                      fontSize: 18,
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: 0.5,
-                    ),
-                  ),
-                ],
-              ),
-            )
-          else
-            Text(
-              name,
-              style: const TextStyle(
-                color: Colors.white,
-                fontSize: 18,
-                fontWeight: FontWeight.w800,
-                letterSpacing: 0.5,
-              ),
-            ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: TextField(
-              controller: _searchCtrl,
-              onSubmitted: _onSearch,
-              style: const TextStyle(color: Colors.white, fontSize: 13),
-              textInputAction: TextInputAction.search,
-              decoration: InputDecoration(
-                isDense: true,
-                hintText: '\u641c\u7d22\u4f60\u611f\u5174\u8da3\u7684\u5185\u5bb9',
-                hintStyle:
-                    const TextStyle(color: Colors.white30, fontSize: 13),
-                prefixIcon: const Icon(Icons.search,
-                    color: Colors.white30, size: 18),
-                suffixIcon: _query.isEmpty
-                    ? null
-                    : IconButton(
-                        icon: const Icon(Icons.close,
-                            color: Colors.white38, size: 16),
-                        onPressed: () {
-                          _rememberCache();
-                          setState(() {
-                            _query = '';
-                            _searchCtrl.clear();
-                          });
-                          unawaited(_load());
-                        },
-                      ),
-                filled: true,
-                fillColor: Colors.white.withValues(alpha: 0.08),
-                contentPadding: const EdgeInsets.symmetric(vertical: 8),
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(20),
-                  borderSide: BorderSide.none,
-                ),
-              ),
-            ),
-          ),
-          IconButton(
-            tooltip: '\u9690\u79c1\u4f1a\u8bdd',
-            icon: Icon(Icons.shield_outlined, color: _theme, size: 20),
-            onPressed: _showPrivacyDialog,
-          ),
-        ],
-      ),
-    );
-  }
-
   void _showPrivacyDialog() {
     showDialog<void>(
       context: context,
       builder: (_) => AlertDialog(
+        scrollable: true,
         backgroundColor: _panel,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
         title: Row(
           children: [
             Icon(Icons.shield_outlined, color: _theme, size: 20),
             const SizedBox(width: 8),
-            const Text(
-              '\u9690\u79c1\u4f1a\u8bdd',
-              style: TextStyle(color: Colors.white, fontSize: 16),
-            ),
+            const Flexible(child: Text('隐私会话', style: TextStyle(fontSize: 16))),
           ],
         ),
         content: const Text(
@@ -463,7 +378,7 @@ class _LangmeiPageState extends State<LangmeiPage> {
           '\u4e0d\u843d\u76d8\u4efb\u4f55\u6570\u636e\u3001\u4e0d\u52a0\u8f7d'
           '\u7ad9\u70b9\u7edf\u8ba1\u811a\u672c\uff0c\u79bb\u5f00\u9875\u9762'
           '\u5373\u9500\u6bc1\u3002',
-          style: TextStyle(color: Colors.white70, fontSize: 13, height: 1.5),
+          style: TextStyle(fontSize: 13, height: 1.5),
         ),
         actions: [
           TextButton(
@@ -486,7 +401,10 @@ class _LangmeiPageState extends State<LangmeiPage> {
       width: double.infinity,
       color: _panel,
       child: SizedBox(
-        height: 38,
+        height: (MediaQuery.textScalerOf(context).scale(15) * 1.5 + 18).clamp(
+          48.0,
+          90.0,
+        ),
         child: _typesLoading
             ? const SizedBox.shrink()
             : ListView.separated(
@@ -498,7 +416,9 @@ class _LangmeiPageState extends State<LangmeiPage> {
                   final (id, name) = tabs[i];
                   final active = id == _tab && _query.isEmpty;
                   return InkWell(
-                    borderRadius: const BorderRadius.vertical(top: Radius.circular(6)),
+                    borderRadius: const BorderRadius.vertical(
+                      top: Radius.circular(6),
+                    ),
                     onTap: () => _selectTab(id),
                     child: Container(
                       padding: const EdgeInsets.fromLTRB(12, 4, 12, 6),
@@ -514,8 +434,12 @@ class _LangmeiPageState extends State<LangmeiPage> {
                         name,
                         style: TextStyle(
                           fontSize: 15,
-                          fontWeight: active ? FontWeight.w700 : FontWeight.w500,
-                          color: active ? _theme : Colors.white60,
+                          fontWeight: active
+                              ? FontWeight.w700
+                              : FontWeight.w500,
+                          color: active
+                              ? _theme
+                              : Theme.of(context).colorScheme.onSurfaceVariant,
                         ),
                       ),
                     ),
@@ -535,10 +459,13 @@ class _LangmeiPageState extends State<LangmeiPage> {
       ...type.children.map((c) => (c.id, c.name)),
     ];
     return SizedBox(
-      height: 40,
+      height: (MediaQuery.textScalerOf(context).scale(13) * 1.5 + 14).clamp(
+        48.0,
+        86.0,
+      ),
       child: ListView.separated(
         scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
         itemCount: chips.length,
         separatorBuilder: (_, __) => const SizedBox(width: 6),
         itemBuilder: (_, i) {
@@ -553,7 +480,7 @@ class _LangmeiPageState extends State<LangmeiPage> {
               decoration: BoxDecoration(
                 color: active
                     ? _theme
-                    : Colors.white.withValues(alpha: 0.08),
+                    : Theme.of(context).colorScheme.surfaceContainerHigh,
                 borderRadius: BorderRadius.circular(6),
               ),
               child: Text(
@@ -561,7 +488,9 @@ class _LangmeiPageState extends State<LangmeiPage> {
                 style: TextStyle(
                   fontSize: 13,
                   fontWeight: FontWeight.w600,
-                  color: active ? Colors.white : Colors.white70,
+                  color: active
+                      ? Theme.of(context).colorScheme.onPrimary
+                      : Theme.of(context).colorScheme.onSurfaceVariant,
                 ),
               ),
             ),
@@ -581,28 +510,37 @@ class _LangmeiPageState extends State<LangmeiPage> {
     ];
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 2, 12, 6),
-      child: Row(
-        children: [
-          for (var i = 0; i < sorts.length; i++) ...[
-            if (i > 0) const SizedBox(width: 14),
-            InkWell(
-              borderRadius: BorderRadius.circular(4),
-              onTap: () => _selectSort(sorts[i].$1),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 3),
-                child: Text(
-                  sorts[i].$2,
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight:
-                        sorts[i].$1 == _sort ? FontWeight.w700 : FontWeight.w400,
-                    color: sorts[i].$1 == _sort ? _theme : Colors.white54,
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(
+          children: [
+            for (var i = 0; i < sorts.length; i++) ...[
+              if (i > 0) const SizedBox(width: 14),
+              InkWell(
+                borderRadius: BorderRadius.circular(4),
+                onTap: () => _selectSort(sorts[i].$1),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    vertical: 13,
+                    horizontal: 4,
+                  ),
+                  child: Text(
+                    sorts[i].$2,
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: sorts[i].$1 == _sort
+                          ? FontWeight.w700
+                          : FontWeight.w400,
+                      color: sorts[i].$1 == _sort
+                          ? _theme
+                          : Theme.of(context).colorScheme.onSurfaceVariant,
+                    ),
                   ),
                 ),
               ),
-            ),
+            ],
           ],
-        ],
+        ),
       ),
     );
   }
@@ -611,9 +549,7 @@ class _LangmeiPageState extends State<LangmeiPage> {
 
   Widget _buildBody() {
     if (_typesLoading) {
-      return const Center(
-        child: CircularProgressIndicator(strokeWidth: 2.5),
-      );
+      return const Center(child: CircularProgressIndicator(strokeWidth: 2.5));
     }
     if (_typesError != null) {
       return _buildErrorBody(_typesError!);
@@ -630,8 +566,21 @@ class _LangmeiPageState extends State<LangmeiPage> {
       return const Center(
         child: Text(
           '\u6ca1\u6709\u627e\u5230\u76f8\u5173\u5185\u5bb9',
-          style: TextStyle(color: Colors.white38, fontSize: 13),
+          style: TextStyle(fontSize: 13),
         ),
+      );
+    }
+    final layout = context.select<AppSettings?, VideoLayout?>(
+      (s) => s?.appearance.videos,
+    );
+    if (layout != null && layout != VideoLayout.original) {
+      return VideoResults(
+        controller: _scroll,
+        items: _items,
+        onOpen: _openPlayer,
+        coverBuilder: _buildCover,
+
+        footer: _buildFooter(),
       );
     }
     return CustomScrollView(
@@ -660,27 +609,31 @@ class _LangmeiPageState extends State<LangmeiPage> {
 
   Widget _buildErrorBody(String message) {
     return Center(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const Icon(Icons.cloud_off_outlined, color: Colors.white30, size: 40),
-          const SizedBox(height: 10),
-          Text(
-            message,
-            style: const TextStyle(color: Colors.white38, fontSize: 13),
-            textAlign: TextAlign.center,
-          ),
-          const SizedBox(height: 14),
-          OutlinedButton(
-            onPressed: () =>
-                _typesError != null ? unawaited(_initTypes()) : unawaited(_load()),
-            style: OutlinedButton.styleFrom(
-              foregroundColor: _theme,
-              side: BorderSide(color: _theme),
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(Icons.cloud_off_outlined, size: 40),
+            const SizedBox(height: 10),
+            Text(
+              message,
+              style: const TextStyle(fontSize: 13),
+              textAlign: TextAlign.center,
             ),
-            child: const Text('\u91cd\u8bd5'),
-          ),
-        ],
+            const SizedBox(height: 14),
+            OutlinedButton(
+              onPressed: () => _typesError != null
+                  ? unawaited(_initTypes())
+                  : unawaited(_load()),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: _theme,
+                side: BorderSide(color: _theme),
+              ),
+              child: const Text('\u91cd\u8bd5'),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -711,7 +664,10 @@ class _LangmeiPageState extends State<LangmeiPage> {
                     Positioned(
                       top: 6,
                       right: 6,
-                      child: _badge(item.score!, color: _theme),
+                      child: _badge(
+                        item.score!,
+                        color: const Color(0xFFFFD45B),
+                      ),
                     ),
                 ],
               ),
@@ -724,11 +680,7 @@ class _LangmeiPageState extends State<LangmeiPage> {
               item.title,
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
-                color: Colors.white,
-                fontSize: 13,
-                height: 1.3,
-              ),
+              style: const TextStyle(fontSize: 13, height: 1.3),
             ),
           ),
         ],
@@ -740,10 +692,13 @@ class _LangmeiPageState extends State<LangmeiPage> {
     final thumb = item.thumb;
     if (thumb == null || thumb.isEmpty) {
       return Container(
-        color: const Color(0xFF141414),
-        child: const Center(
-          child: Icon(Icons.movie_creation_outlined,
-              color: Colors.white24, size: 28),
+        color: Theme.of(context).colorScheme.surfaceContainerHigh,
+        child: Center(
+          child: Icon(
+            Icons.movie_creation_outlined,
+            color: Theme.of(context).colorScheme.outline,
+            size: 28,
+          ),
         ),
       );
     }
@@ -751,10 +706,15 @@ class _LangmeiPageState extends State<LangmeiPage> {
       imageUrl: thumb,
       fit: BoxFit.cover,
       memCacheWidth: 480,
-      placeholder: (_, __) => Container(color: const Color(0xFF141414)),
+      placeholder: (_, __) =>
+          Container(color: Theme.of(context).colorScheme.surfaceContainerHigh),
       errorWidget: (_, __, ___) => Container(
-        color: const Color(0xFF141414),
-        child: const Icon(Icons.broken_image, color: Colors.white24, size: 24),
+        color: Theme.of(context).colorScheme.surfaceContainerHigh,
+        child: Icon(
+          Icons.broken_image,
+          color: Theme.of(context).colorScheme.outline,
+          size: 24,
+        ),
       ),
     );
   }
@@ -795,7 +755,7 @@ class _LangmeiPageState extends State<LangmeiPage> {
           _hasMore
               ? '\u7ee7\u7eed\u6ed1\u52a8\u52a0\u8f7d'
               : '\u5df2\u6ca1\u6709\u66f4\u591a\u5185\u5bb9',
-          style: const TextStyle(color: Colors.white30, fontSize: 12),
+          style: const TextStyle(fontSize: 12),
         ),
       ),
     );

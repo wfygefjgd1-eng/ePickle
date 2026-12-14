@@ -1,638 +1,364 @@
 library;
 
-import 'package:flutter/cupertino.dart' show CupertinoSlidingSegmentedControl;
+import 'package:flutter/cupertino.dart'
+    show CupertinoSlidingSegmentedControl, CupertinoSwitch;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:provider/provider.dart';
 
+import '../screens/hidden_sites_page.dart';
 import '../services/app_settings.dart';
+import '../services/appearance.dart';
 import '../services/cache_manager.dart';
 import '../services/layout_settings.dart';
 import '../services/watch_history.dart';
 import '../utils/privacy_wipe.dart';
-import '../screens/hidden_sites_page.dart';
-import 'forward_45_icon.dart';
 
+part 'player_settings_part_appearance.dart';
 part 'player_settings_part_components.dart';
 part 'player_settings_part_dialogs.dart';
 part 'player_settings_part_skip_intro.dart';
 
-/// Settings: quality + restore channels (no proxy / global-search toggles).
 Future<void> showPlayerSettingsSheet(
   BuildContext context, {
   VoidCallback? onQualityChanged,
   VoidCallback? onFastForward,
   List<int>? qualityHeights,
 }) {
+  final options = <int>{
+    0,
+    ...(qualityHeights ?? const [360, 480, 720, 1080]),
+  }.toList()..sort();
   return showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
-    enableDrag: false,
-    isDismissible: true,
-    backgroundColor: const Color(0xFF1E1E1E),
-    shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(top: Radius.circular(14)),
-    ),
-    builder: (ctx) {
-      return SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(8, 8, 8, 16),
-          child: Consumer2<AppSettings, LayoutSettings>(
-            builder: (sheetContext, settings, layout, __) {
-              final accent = Theme.of(sheetContext).colorScheme.primary;
-              final thumb = settings.classicTheme ? accent : Colors.white;
-              final heights = <int>{
-                0,
-                ...(qualityHeights ?? const [360, 480, 720, 1080]),
-              };
-              final options = heights.toList()..sort();
-              double topPull = 0;
-              return NotificationListener<ScrollNotification>(
-                onNotification: (notification) {
-                  if (notification is ScrollStartNotification) {
-                    topPull = 0;
-                  } else if (notification is OverscrollNotification &&
-                      notification.overscroll < 0) {
-                    // Clamping physics (Android): incremental top overscroll.
-                    topPull += -notification.overscroll;
-                  } else if (notification is ScrollUpdateNotification) {
-                    final m = notification.metrics;
-                    // Bouncing physics (iOS): track deepest top overscroll.
-                    final over = m.minScrollExtent - m.pixels;
-                    if (over > topPull) topPull = over;
-                  }
-                  if (topPull >= 60) {
-                    topPull = double.infinity;
-                    final route = ModalRoute.of(ctx);
-                    if (route != null && route.isCurrent) {
-                      Navigator.of(ctx).pop();
-                    }
-                  }
-                  return false;
-                },
-                child: SingleChildScrollView(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Container(
-                        width: 36,
-                        height: 4,
-                        margin: const EdgeInsets.only(bottom: 12),
-                        decoration: BoxDecoration(
-                          color: Colors.white24,
-                          borderRadius: BorderRadius.circular(2),
-                        ),
-                      ),
-                      Padding(
-                        padding: const EdgeInsets.only(top: 24, bottom: 6),
-                        child: ListTile(
-                          title: const Text(
-                            '设置',
-                            style: TextStyle(
-                              color: Colors.white70,
-                              fontSize: 13,
-                            ),
-                          ),
-                          dense: true,
-                          trailing: IconButton(
-                            icon: const Icon(
-                              Icons.close,
-                              color: Colors.white70,
-                            ),
-                            tooltip: '返回',
-                            onPressed: () => Navigator.pop(ctx),
-                          ),
-                        ),
-                      ),
-                      _GroupCard(
-                        children: [
-                          ListTile(
-                            title: const Text('外观主题'),
-                            trailing: CupertinoSlidingSegmentedControl<bool>(
-                              groupValue: settings.classicTheme,
-                              children: const {
-                                false: Padding(padding: EdgeInsets.symmetric(horizontal: 8), child: Text('深空蓝')),
-                                true: Padding(padding: EdgeInsets.symmetric(horizontal: 8), child: Text('经典橙')),
-                              },
-                              onValueChanged: (value) {
-                                if (value != null) settings.setClassicTheme(value);
-                              },
-                            ),
-                          ),
-                          _SkipIntroGroup(settings: settings),
-                          SwitchListTile(
-                            title: const Text(
-                              '自动横屏',
-                              style: TextStyle(color: Colors.white),
-                            ),
-                            subtitle: const Text(
-                              '接近完全横置才进、明显竖回才出。',
-                              style: TextStyle(
-                                color: Colors.white38,
-                                fontSize: 12,
-                              ),
-                            ),
-                            activeThumbColor: thumb,
-                            value: settings.autoRotate,
-                            onChanged: settings.setAutoRotate,
-                          ),
-                          SwitchListTile(
-                            title: const Text(
-                              '卡顿自动降画质',
-                              style: TextStyle(color: Colors.white),
-                            ),
-                            subtitle: const Text(
-                              '播放卡顿时自动切更低清晰度（仅本条）。',
-                              style: TextStyle(
-                                color: Colors.white38,
-                                fontSize: 12,
-                              ),
-                            ),
-                            activeThumbColor: thumb,
-                            value: settings.autoLowerOnStall,
-                            onChanged: settings.setAutoLowerOnStall,
-                          ),
-                        ],
-                      ),
-                      _GroupCard(
-                        children: [
-                          _GroupExpansion(
-                            title: const Text(
-                              '画质',
-                              style: TextStyle(
-                                color: Colors.white70,
-                                fontSize: 13,
-                              ),
-                            ),
-                            subtitle: Text(
-                              '当前 ${settings.qualityCap == 0 ? '自动' : '${settings.qualityCap}p'}',
-                              style: const TextStyle(
-                                color: Colors.white38,
-                                fontSize: 12,
-                              ),
-                            ),
-                            children: [
-                              for (final h in options)
-                                ListTile(
-                                  dense: true,
-                                  contentPadding: const EdgeInsets.only(
-                                    left: 36,
-                                    right: 24,
-                                  ),
-                                  title: Text(
-                                    h == 0 ? '自动（偏好 ≤720p）' : '${h}p',
-                                    style: const TextStyle(color: Colors.white),
-                                  ),
-                                  trailing: settings.qualityCap == h
-                                      ? Icon(
-                                          Icons.check,
-                                          color: accent,
-                                        )
-                                      : null,
-                                  onTap: () async {
-                                    await settings.setQualityCap(h);
-                                    onQualityChanged?.call();
-                                  },
-                                ),
-                            ],
-                          ),
-                        ],
-                      ),
-                      if (defaultTargetPlatform == TargetPlatform.iOS) ...[
-                        _GroupCard(
-                          children: [
-                            _GroupExpansion(
-                              title: Row(
-                                children: [
-                                  const Text(
-                                    '按钮显示',
-                                    style: TextStyle(
-                                      color: Colors.white70,
-                                      fontSize: 13,
-                                    ),
-                                  ),
-                                  const Spacer(),
-                                  Icon(
-                                    Icons.arrow_back,
-                                    color: accent,
-                                    size: 17,
-                                  ),
-                                  const SizedBox(width: 6),
-                                  Icon(
-                                    Icons.fullscreen,
-                                    color: accent,
-                                    size: 17,
-                                  ),
-                                  const SizedBox(width: 6),
-                                  Icon(
-                                    Icons.volume_up,
-                                    color: accent,
-                                    size: 17,
-                                  ),
-                                  const SizedBox(width: 6),
-                                  Forward45Icon(
-                                    size: 17,
-                                    color: accent,
-                                  ),
-                                ],
-                              ),
-                              children: [
-                                SwitchListTile(
-                                  dense: true,
-                                  contentPadding: const EdgeInsets.only(
-                                    left: 36,
-                                    right: 24,
-                                  ),
-                                  title: const Text(
-                                    '站点页返回按钮',
-                                    style: TextStyle(color: Colors.white),
-                                  ),
-                                  subtitle: const Text(
-                                    '控制左上角返回按钮的显示与隐藏',
-                                    style: TextStyle(
-                                      color: Colors.white38,
-                                      fontSize: 12,
-                                    ),
-                                  ),
-                                  activeThumbColor: thumb,
-                                  value: settings.showSiteBackButton,
-                                  onChanged: settings.setShowSiteBackButton,
-                                ),
-                                SwitchListTile(
-                                  dense: true,
-                                  contentPadding: const EdgeInsets.only(
-                                    left: 36,
-                                    right: 24,
-                                  ),
-                                  title: const Text(
-                                    '搜索页返回按钮',
-                                    style: TextStyle(color: Colors.white),
-                                  ),
-                                  subtitle: const Text(
-                                    '控制播放页左上角返回按钮的显示与隐藏',
-                                    style: TextStyle(
-                                      color: Colors.white38,
-                                      fontSize: 12,
-                                    ),
-                                  ),
-                                  activeThumbColor: thumb,
-                                  value: settings.showSearchBackButton,
-                                  onChanged: settings.setShowSearchBackButton,
-                                ),
-                                SwitchListTile(
-                                  dense: true,
-                                  contentPadding: const EdgeInsets.only(
-                                    left: 36,
-                                    right: 24,
-                                  ),
-                                  title: const Text(
-                                    '全屏按钮',
-                                    style: TextStyle(color: Colors.white),
-                                  ),
-                                  subtitle: const Text(
-                                    '控制右上角全屏按钮的显示与隐藏',
-                                    style: TextStyle(
-                                      color: Colors.white38,
-                                      fontSize: 12,
-                                    ),
-                                  ),
-                                  activeThumbColor: thumb,
-                                  value: settings.showFullscreenButton,
-                                  onChanged: settings.setShowFullscreenButton,
-                                ),
-                                SwitchListTile(
-                                  dense: true,
-                                  contentPadding: const EdgeInsets.only(
-                                    left: 36,
-                                    right: 24,
-                                  ),
-                                  title: const Text(
-                                    '声音按钮',
-                                    style: TextStyle(color: Colors.white),
-                                  ),
-                                  subtitle: const Text(
-                                    '控制右下角声音按钮的显示与隐藏',
-                                    style: TextStyle(
-                                      color: Colors.white38,
-                                      fontSize: 12,
-                                    ),
-                                  ),
-                                  activeThumbColor: thumb,
-                                  value: settings.showMuteButton,
-                                  onChanged: settings.setShowMuteButton,
-                                ),
-                                SwitchListTile(
-                                  dense: true,
-                                  contentPadding: const EdgeInsets.only(
-                                    left: 36,
-                                    right: 24,
-                                  ),
-                                  title: const Text(
-                                    '快进 45 秒按钮',
-                                    style: TextStyle(color: Colors.white),
-                                  ),
-                                  subtitle: const Text(
-                                    '控制播放器左下角快进 45 秒按钮的显示',
-                                    style: TextStyle(
-                                      color: Colors.white38,
-                                      fontSize: 12,
-                                    ),
-                                  ),
-                                  activeThumbColor: thumb,
-                                  value: settings.showFastForwardButton,
-                                  onChanged: settings.setShowFastForwardButton,
-                                ),
-                              ],
-                            ),
-                          ],
-                        ),
-                      ],
-                      _GroupCard(
-                        children: [
-                          ListTile(
-                            leading: Icon(
-                              Icons.add_link,
-                              color: accent,
-                            ),
-                            title: const Text(
-                              '添加网站',
-                              style: TextStyle(color: Colors.white),
-                            ),
-                            subtitle: const Text(
-                              '选择点播通用解析，或 Stripchat / Chaturbate 直播解析',
-                              style: TextStyle(
-                                color: Colors.white38,
-                                fontSize: 12,
-                              ),
-                            ),
-                            trailing: const Icon(
-                              Icons.chevron_right,
-                              color: Colors.white38,
-                            ),
-                            onTap: () => _showAddSiteDialog(ctx, layout),
-                          ),
-                          ListTile(
-                            leading: Icon(
-                              Icons.visibility_off_outlined,
-                              color: accent,
-                            ),
-                            title: const Text(
-                              '隐藏网站',
-                              style: TextStyle(color: Colors.white),
-                            ),
-                            subtitle: const Text(
-                              '管理主页和搜索中显示的网站',
-                              style: TextStyle(
-                                color: Colors.white38,
-                                fontSize: 12,
-                              ),
-                            ),
-                            trailing: const Icon(
-                              Icons.chevron_right,
-                              color: Colors.white38,
-                            ),
-                            onTap: () => Navigator.of(ctx).push(
-                              MaterialPageRoute(
-                                builder: (_) => const HiddenSitesPage(),
-                              ),
-                            ),
-                          ),
-                          SwitchListTile(
-                            title: const Text(
-                              '长按卡片更换域名',
-                              style: TextStyle(color: Colors.white),
-                            ),
-                            subtitle: const Text(
-                              '开启后长按主页卡片可手动输入新域名，重启后仍生效。',
-                              style: TextStyle(
-                                color: Colors.white38,
-                                fontSize: 12,
-                              ),
-                            ),
-                            activeThumbColor: thumb,
-                            value: settings.manualMirrorEnabled,
-                            onChanged: settings.setManualMirrorEnabled,
-                          ),
-                          SwitchListTile(
-                            title: const Text(
-                              '激进预加载（实验）',
-                              style: TextStyle(color: Colors.white),
-                            ),
-                            subtitle: const Text(
-                              '默认开。详情页已全量预热，开启后额外预缓冲排最前 2 个站点卡片首条视频的解码器，点开近乎秒播。耗流量耗电、发热明显；关闭后点卡片恢复常规加载。',
-                              style: TextStyle(
-                                color: Colors.white38,
-                                fontSize: 12,
-                              ),
-                            ),
-                            isThreeLine: true,
-                            activeThumbColor: thumb,
-                            value: settings.aggressivePrewarm,
-                            onChanged: settings.setAggressivePrewarm,
-                          ),
-                          ListTile(
-                            title: const Text(
-                              '一键恢复频道',
-                              style: TextStyle(color: Colors.white),
-                            ),
-                            subtitle: const Text(
-                              '恢复默认网站列表与直播入口（不改画质）。',
-                              style: TextStyle(
-                                color: Colors.white38,
-                                fontSize: 12,
-                              ),
-                            ),
-                            trailing: Icon(
-                              Icons.restart_alt,
-                              color: accent,
-                            ),
-                            onTap: () async {
-                              final ok =
-                                  await showDialog<bool>(
-                                    context: ctx,
-                                    builder: (d) => AlertDialog(
-                                      backgroundColor: const Color(0xFF2A2A2A),
-                                      title: const Text(
-                                        '恢复默认频道？',
-                                        style: TextStyle(color: Colors.white),
-                                      ),
-                                      content: const Text(
-                                        '将重置主页网站列表与默认直播源。',
-                                        style: TextStyle(color: Colors.white70),
-                                      ),
-                                      actions: [
-                                        TextButton(
-                                          onPressed: () =>
-                                              Navigator.pop(d, false),
-                                          child: const Text('取消'),
-                                        ),
-                                        TextButton(
-                                          onPressed: () =>
-                                              Navigator.pop(d, true),
-                                          child: const Text(
-                                            '恢复',
-                                            style: TextStyle(
-                                              color: Color(0xFFFF6B35),
-                                            ),
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ) ??
-                                  false;
-                              if (!ok) return;
-                              await layout.restoreDefaultLayout();
-                              if (ctx.mounted) {
-                                Navigator.pop(ctx);
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  const SnackBar(
-                                    content: Text('已恢复默认频道'),
-                                    behavior: SnackBarBehavior.floating,
-                                  ),
-                                );
-                              }
-                            },
-                          ),
-                        ],
-                      ),
-                      if (layout.customSites.isNotEmpty)
-                        for (final custom in layout.customSites)
-                          ListTile(
-                            dense: true,
-                            leading: Icon(
-                              custom.kind.name == 'live'
-                                  ? Icons.live_tv
-                                  : Icons.movie_outlined,
-                              color: Colors.white54,
-                            ),
-                            title: Text(
-                              custom.site.name,
-                              style: const TextStyle(
-                                color: Colors.white70,
-                                fontSize: 13,
-                              ),
-                            ),
-                            subtitle: Text(
-                              _customParserLabel(custom.parser),
-                              style: const TextStyle(
-                                color: Colors.white38,
-                                fontSize: 11,
-                              ),
-                            ),
-                            trailing: IconButton(
-                              icon: const Icon(
-                                Icons.delete_outline,
-                                color: Colors.white54,
-                              ),
-                              tooltip: '删除',
-                              onPressed: () =>
-                                  layout.removeCustomUrl(custom.url),
-                            ),
-                          ),
-                      if (defaultTargetPlatform == TargetPlatform.iOS)
-                        _GroupCard(
-                          children: [
-                            ListTile(
-                              title: const Text(
-                                '黄果短剧域名',
-                                style: TextStyle(color: Colors.white),
-                              ),
-                              subtitle: Text(
-                                settings.huangguoDomain,
-                                style: const TextStyle(
-                                  color: Colors.white38,
-                                  fontSize: 12,
-                                ),
-                              ),
-                              trailing: Icon(
-                                Icons.edit_location_alt,
-                                color: accent,
-                              ),
-                              onTap: () =>
-                                  _showHuangguoDomainDialog(ctx, settings),
-                            ),
-                          ],
-                        ),
-                      _GroupCard(
-                        children: [
-                          ListTile(
-                            title: const Text(
-                              '清除痕迹并退出',
-                              style: TextStyle(color: Colors.white),
-                            ),
-                            subtitle: const Text(
-                              '清理 WebView 缓存、Cookie、应用数据后退出。',
-                              style: TextStyle(
-                                color: Colors.white38,
-                                fontSize: 12,
-                              ),
-                            ),
-                            trailing: Icon(
-                              Icons.cleaning_services,
-                              color: accent,
-                            ),
-                            onTap: () async {
-                              final ok =
-                                  await showDialog<bool>(
-                                    context: ctx,
-                                    builder: (d) => AlertDialog(
-                                      backgroundColor: const Color(0xFF2A2A2A),
-                                      title: const Text(
-                                        '清除痕迹？',
-                                        style: TextStyle(color: Colors.white),
-                                      ),
-                                      content: const Text(
-                                        '将清理所有 WebView 缓存、Cookie、观看历史和应用数据后退出。',
-                                        style: TextStyle(color: Colors.white70),
-                                      ),
-                                      actions: [
-                                        TextButton(
-                                          onPressed: () =>
-                                              Navigator.pop(d, false),
-                                          child: const Text('取消'),
-                                        ),
-                                        TextButton(
-                                          onPressed: () =>
-                                              Navigator.pop(d, true),
-                                          child: const Text(
-                                            '清理并退出',
-                                            style: TextStyle(
-                                              color: Color(0xFFFF6B35),
-                                            ),
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ) ??
-                                  false;
-                              if (!ok) return;
-                              if (!ctx.mounted) return;
-                              await ctx.read<WatchHistory>().clear();
-                              await CacheManager.clearAllCache();
-                              if (ctx.mounted) Navigator.pop(ctx);
-                              await PrivacyWipe.nuclearWipe();
-                              await PrivacyWipe.exitApp();
-                            },
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 16),
-                      const Divider(color: Colors.white12),
-                      const Center(
-                        child: Padding(
-                          padding: EdgeInsets.only(bottom: 8),
-                          child: _AppVersionLabel(),
-                        ),
-                      ),
-                    ],
-                  ),
+    useSafeArea: true,
+    backgroundColor: Colors.transparent,
+    builder: (sheet) => Padding(
+      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(sheet).bottom),
+      child: FractionallySizedBox(
+        heightFactor: .96,
+        child: Material(
+          color: Theme.of(sheet).scaffoldBackgroundColor,
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(26)),
+          clipBehavior: Clip.antiAlias,
+          child: Column(
+            children: [
+              const SizedBox(height: 8),
+              Container(
+                width: 36,
+                height: 5,
+                decoration: BoxDecoration(
+                  color: Theme.of(
+                    sheet,
+                  ).colorScheme.outline.withValues(alpha: .36),
+                  borderRadius: BorderRadius.circular(6),
                 ),
-              );
+              ),
+              SizedBox(
+                height: 48,
+                child: Stack(
+                  alignment: Alignment.center,
+                  children: [
+                    const Text(
+                      '设置',
+                      style: TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: TextButton(
+                          onPressed: () => Navigator.pop(sheet),
+                          child: const Text(
+                            '完成',
+                            style: TextStyle(fontSize: 16),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Expanded(
+                child: Consumer2<AppSettings, LayoutSettings>(
+                  builder: (ctx, settings, layout, _) {
+                    final inPlayer =
+                        onQualityChanged != null || qualityHeights != null;
+                    final playback = [
+                      const _SectionLabel('播放'),
+                      _playbackControls(
+                        ctx,
+                        settings,
+                        options,
+                        onQualityChanged,
+                      ),
+                    ];
+                    return ListView(
+                      padding: EdgeInsets.fromLTRB(
+                        4,
+                        0,
+                        4,
+                        20 + MediaQuery.paddingOf(ctx).bottom,
+                      ),
+                      keyboardDismissBehavior:
+                          ScrollViewKeyboardDismissBehavior.onDrag,
+                      children: [
+                        if (inPlayer) ...playback,
+                        const _SectionLabel('外观与布局'),
+                        _AppearanceControls(settings),
+                        const _SectionLabel('平台'),
+                        _platformControls(sheet, layout, settings),
+                        if (!inPlayer) ...playback,
+                        const _SectionLabel('隐私'),
+                        _privacyControls(sheet),
+                        const SizedBox(height: 18),
+                        const Center(child: _AppVersionLabel()),
+                      ],
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+Widget _platformControls(
+  BuildContext sheet,
+  LayoutSettings layout,
+  AppSettings settings,
+) {
+  final colors = Theme.of(sheet).colorScheme;
+  final isIOS = defaultTargetPlatform == TargetPlatform.iOS;
+  return _GroupCard(
+    children: [
+      ListTile(
+        leading: Icon(Icons.tune_rounded, color: colors.primary),
+        title: const Text('管理平台'),
+        subtitle: const Text('调整点播顺序、隐藏网站和默认直播'),
+        trailing: const Icon(Icons.chevron_right),
+        onTap: () => Navigator.of(
+          sheet,
+        ).push(MaterialPageRoute(builder: (_) => const HiddenSitesPage())),
+      ),
+      ListTile(
+        leading: Icon(Icons.add_circle_outline_rounded, color: colors.primary),
+        title: const Text('添加网站'),
+        trailing: const Icon(Icons.chevron_right),
+        onTap: () => _showAddSiteDialog(sheet, layout),
+      ),
+      for (final custom in layout.customSites)
+        ListTile(
+          leading: Icon(
+            custom.kind.name == 'live' ? Icons.live_tv : Icons.movie_outlined,
+          ),
+          title: Text(
+            custom.site.name,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+          ),
+          subtitle: Text(_customParserLabel(custom.parser)),
+          trailing: IconButton(
+            icon: Icon(Icons.delete_outline, color: colors.error),
+            tooltip: '删除',
+            onPressed: () async {
+              if (!await _confirm(
+                    sheet,
+                    '移除 ${custom.site.name}？',
+                    '移除后需要重新添加网站。',
+                    '移除',
+                  ) ||
+                  !sheet.mounted) {
+                return;
+              }
+              if (layout.enabledVideoSites.every(
+                (site) => site.id == custom.site.id,
+              )) {
+                ScaffoldMessenger.of(
+                  sheet,
+                ).showSnackBar(const SnackBar(content: Text('至少保留一个视频站点')));
+                return;
+              }
+              await layout.removeCustomUrl(custom.url);
             },
           ),
         ),
-      );
-    },
+      _Toggle(
+        label: '长按卡片更换域名',
+        value: settings.manualMirrorEnabled,
+        onChanged: settings.setManualMirrorEnabled,
+      ),
+      if (isIOS)
+        ListTile(
+          title: const Text('黄果短剧域名'),
+          subtitle: Text(settings.huangguoDomain),
+          trailing: const Icon(Icons.edit_outlined),
+          onTap: () => _showHuangguoDomainDialog(sheet, settings),
+        ),
+      ListTile(
+        title: Text('一键恢复频道', style: TextStyle(color: colors.primary)),
+        onTap: () async {
+          if (!await _confirm(
+            sheet,
+            '恢复默认频道？',
+            '将重置平台顺序、隐藏状态和默认直播，并移除自定义网站。',
+            '恢复',
+          )) {
+            return;
+          }
+          if (!sheet.mounted) return;
+          await layout.restoreDefaultLayout();
+          if (!sheet.mounted) return;
+          ScaffoldMessenger.of(
+            sheet,
+          ).showSnackBar(const SnackBar(content: Text('已恢复默认频道')));
+          Navigator.pop(sheet);
+        },
+      ),
+    ],
   );
 }
+
+Widget _playbackControls(
+  BuildContext context,
+  AppSettings settings,
+  List<int> options,
+  VoidCallback? onQualityChanged,
+) {
+  final colors = Theme.of(context).colorScheme;
+  final isIOS = defaultTargetPlatform == TargetPlatform.iOS;
+  return _GroupCard(
+    children: [
+      _GroupExpansion(
+        title: '画质',
+        subtitle: Text(
+          settings.qualityCap == 0 ? '自动' : '${settings.qualityCap}p',
+        ),
+        children: [
+          for (final h in options)
+            ListTile(
+              title: Text(h == 0 ? '自动（优先 720p 及以下）' : '${h}p'),
+              trailing: settings.qualityCap == h
+                  ? Icon(Icons.check_rounded, color: colors.primary)
+                  : null,
+              onTap: () async {
+                await settings.setQualityCap(h);
+                if (context.mounted) onQualityChanged?.call();
+              },
+            ),
+        ],
+      ),
+      _SkipIntroGroup(settings: settings),
+      _Toggle(
+        label: '自动横屏',
+        value: settings.autoRotate,
+        onChanged: settings.setAutoRotate,
+      ),
+      _Toggle(
+        label: '卡顿自动降画质',
+        subtitle: '仅调整当前视频',
+        value: settings.autoLowerOnStall,
+        onChanged: settings.setAutoLowerOnStall,
+      ),
+      _Toggle(
+        label: '激进预加载（实验）',
+        subtitle: '提前缓冲靠前平台的视频，加快打开速度，也会增加流量和耗电。',
+        value: settings.aggressivePrewarm,
+        onChanged: settings.setAggressivePrewarm,
+      ),
+      if (isIOS)
+        _GroupExpansion(
+          title: '按钮显示',
+          children: [
+            _Toggle(
+              label: '站点页返回按钮',
+              value: settings.showSiteBackButton,
+              onChanged: settings.setShowSiteBackButton,
+            ),
+            _Toggle(
+              label: '搜索页返回按钮',
+              value: settings.showSearchBackButton,
+              onChanged: settings.setShowSearchBackButton,
+            ),
+            _Toggle(
+              label: '全屏按钮',
+              value: settings.showFullscreenButton,
+              onChanged: settings.setShowFullscreenButton,
+            ),
+            _Toggle(
+              label: '声音按钮',
+              value: settings.showMuteButton,
+              onChanged: settings.setShowMuteButton,
+            ),
+            _Toggle(
+              label: '快进 45 秒按钮',
+              value: settings.showFastForwardButton,
+              onChanged: settings.setShowFastForwardButton,
+            ),
+          ],
+        ),
+    ],
+  );
+}
+
+Widget _privacyControls(BuildContext sheet) {
+  final colors = Theme.of(sheet).colorScheme;
+  return _GroupCard(
+    children: [
+      ListTile(
+        title: Text('清除痕迹并退出', style: TextStyle(color: colors.error)),
+        trailing: Icon(Icons.delete_outline, color: colors.error),
+        onTap: () async {
+          final ok = await _confirm(
+            sheet,
+            '清除痕迹？',
+            '将清理所有 WebView 缓存、Cookie、观看历史和应用数据后退出。',
+            '清理并退出',
+          );
+          if (!ok || !sheet.mounted) return;
+          await sheet.read<WatchHistory>().clear();
+          await CacheManager.clearAllCache();
+          if (sheet.mounted) Navigator.pop(sheet);
+          await PrivacyWipe.nuclearWipe();
+          await PrivacyWipe.exitApp();
+        },
+      ),
+    ],
+  );
+}
+
+Future<bool> _confirm(
+  BuildContext context,
+  String title,
+  String message,
+  String action,
+) async =>
+    await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(title),
+        content: Text(message),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('取消'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(
+              action,
+              style: TextStyle(color: Theme.of(ctx).colorScheme.error),
+            ),
+          ),
+        ],
+      ),
+    ) ??
+    false;

@@ -4,7 +4,7 @@ import '../services/mirror_ranker.dart';
 import '../services/source_catalog.dart';
 import '../utils/playback_helpers.dart';
 
-/// 站点域名选择面板（长按 tab 栏第一个「热」触发）。
+/// 站点目录页右上角的域名选择面板。
 ///
 /// 圆角面板 + radio 圆点选中 + 域名卡片列表。列出 [site] 的全部
 /// 镜像域名 + 「自动优选」；选择固定在 MirrorRanker 的会话级 override
@@ -17,175 +17,62 @@ Future<void> showMirrorPickerSheet(BuildContext context, SiteDef site) async {
 
   final picked = await showModalBottomSheet<String>(
     context: context,
-    backgroundColor: Colors.transparent,
     isScrollControlled: true,
-    builder: (ctx) => SafeArea(
-      child: Container(
-        margin: const EdgeInsets.fromLTRB(10, 0, 10, 10),
-        padding: const EdgeInsets.fromLTRB(16, 10, 16, 14),
-        decoration: BoxDecoration(
-          // 半透明 + 小圆角：克制的深色面板。
-          color: const Color(0xF21C1C1C),
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: Colors.white10),
-        ),
-        child: Column(
-          children: [
-            Center(
-              child: Container(
-                width: 34,
-                height: 4,
-                margin: const EdgeInsets.only(bottom: 8, top: 2),
-                decoration: BoxDecoration(
-                  color: Colors.white24,
-                  borderRadius: BorderRadius.circular(2),
+    useSafeArea: true,
+    showDragHandle: true,
+    builder: (sheet) {
+      final colors = Theme.of(sheet).colorScheme;
+      Widget option(String? base) {
+        final automatic = base == null;
+        final selected = automatic
+            ? currentManual == null
+            : currentManual == normalize(base);
+        return ListTile(
+          selected: selected,
+          title: Text(automatic ? '自动优选（最快镜像）' : _hostOf(base)),
+          subtitle: automatic ? const Text('按连接速度自动选择') : null,
+          trailing: selected
+              ? Icon(Icons.check_rounded, color: colors.primary)
+              : null,
+          onTap: () => Navigator.pop(sheet, base ?? ''),
+        );
+      }
+
+      return SafeArea(
+        top: false,
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                '${site.name} · 切换域名',
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.w600,
                 ),
               ),
-            ),
-            Flexible(
-              child: SingleChildScrollView(
+              const SizedBox(height: 16),
+              Material(
+                color: colors.surface,
+                borderRadius: BorderRadius.circular(18),
+                clipBehavior: Clip.antiAlias,
                 child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    // 标题长条：与卡片同款同宽，居中显示。
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 14,
-                        vertical: 12,
-                      ),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFF2A2A2A),
-                        borderRadius: BorderRadius.circular(14),
-                      ),
-                      child: Column(
-                        children: [
-                          const Text(
-                            '切换为本站访问域名',
-                            style: TextStyle(color: Colors.white, fontSize: 14),
-                          ),
-                          const SizedBox(height: 3),
-                          Text(
-                            site.name,
-                            style: const TextStyle(
-                              color: Colors.white54,
-                              fontSize: 12,
-                            ),
-                          ),
-                          const SizedBox(height: 3),
-                          const Text(
-                            '选择后本次使用期间对该站点生效，退出应用后恢复自动优选',
-                            textAlign: TextAlign.center,
-                            style: TextStyle(
-                              color: Colors.white38,
-                              fontSize: 11,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    // 自动优选 — radio 圆点（全程无选中勾选标记）。
-                    GestureDetector(
-                      onTap: () => Navigator.pop(ctx, ''),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 14,
-                          vertical: 10,
-                        ),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFF2A2A2A),
-                          borderRadius: BorderRadius.circular(14),
-                        ),
-                        child: Row(
-                          children: [
-                            Icon(
-                              currentManual == null
-                                  ? Icons.radio_button_checked
-                                  : Icons.radio_button_unchecked,
-                              size: 18,
-                              color: currentManual == null
-                                  ? Theme.of(context).colorScheme.primary
-                                  : Colors.white30,
-                            ),
-                            const SizedBox(width: 10),
-                            const Text(
-                              '自动优选（最快镜像）',
-                              style: TextStyle(
-                                color: Colors.white,
-                                fontSize: 14,
-                              ),
-                            ),
-                            const Spacer(),
-                            const Text(
-                              '按网络实测自动选择',
-                              style: TextStyle(
-                                color: Colors.white38,
-                                fontSize: 11,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    // 域名卡片 — 每个镜像一张全宽卡片，纵向排列。
+                    option(null),
                     for (final base in mirrors) ...[
-                      Builder(
-                        builder: (itemCtx) {
-                          final active = currentManual == normalize(base);
-                          return GestureDetector(
-                            onTap: () => Navigator.pop(itemCtx, base),
-                            child: AnimatedContainer(
-                              duration: const Duration(milliseconds: 160),
-                              curve: Curves.easeOut,
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 14,
-                                vertical: 10,
-                              ),
-                              decoration: BoxDecoration(
-                                color: active
-                                    ? Theme.of(context).colorScheme.primary.withValues(alpha: .2)
-                                    : const Color(0xFF2A2A2A),
-                                borderRadius: BorderRadius.circular(14),
-                              ),
-                              child: Row(
-                                children: [
-                                  Icon(
-                                    active
-                                        ? Icons.radio_button_checked
-                                        : Icons.radio_button_unchecked,
-                                    size: 16,
-                                    color: active
-                                        ? Theme.of(context).colorScheme.primary
-                                        : Colors.white38,
-                                  ),
-                                  const SizedBox(width: 10),
-                                  Text(
-                                    _hostOf(base),
-                                    style: TextStyle(
-                                      color: active
-                                          ? Colors.white
-                                          : Colors.white70,
-                                      fontSize: 14,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          );
-                        },
-                      ),
-                      const SizedBox(height: 8),
+                      const Divider(indent: 16),
+                      option(base),
                     ],
                   ],
                 ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
-      ),
-    ),
+      );
+    },
   );
 
   if (!context.mounted) return;

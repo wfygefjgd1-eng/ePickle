@@ -9,10 +9,12 @@ class SiteLogo extends StatelessWidget {
     super.key,
     required this.site,
     this.size = 44,
+    this.local = false,
   });
 
   final SiteDef site;
   final double size;
+  final bool local;
 
   String get _faviconUrl {
     final host = Uri.tryParse(site.primaryHost)?.host;
@@ -25,6 +27,7 @@ class SiteLogo extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (local) return _Letter(site: site, size: size);
     final url = _faviconUrl;
     return ClipRRect(
       borderRadius: BorderRadius.circular(size * 0.22),
@@ -56,17 +59,45 @@ class _Letter extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      width: size,
-      height: size,
-      alignment: Alignment.center,
-      color: Color(site.color).withValues(alpha: 0.85),
-      child: Text(
-        site.letter,
-        style: TextStyle(
-          color: Colors.white,
-          fontWeight: FontWeight.bold,
-          fontSize: size * 0.38,
+    final mark = switch (site.id) {
+      'md91' => '91',
+      'ro85' => '85',
+      'huangguo' => '果',
+      _ => site.letter,
+    };
+    final base = Color(site.color);
+    final hsl = HSLColor.fromColor(base);
+    final light = base.computeLuminance() > .36;
+    final top = hsl
+        .withLightness((hsl.lightness + .14).clamp(.42, light ? .64 : .55))
+        .toColor();
+    final bottom = hsl
+        .withLightness(hsl.lightness.clamp(.27, light ? .5 : .42))
+        .toColor();
+    return ExcludeSemantics(
+      child: Container(
+        width: size,
+        height: size,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(size * .265),
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [top, bottom],
+          ),
+        ),
+        child: Text(
+          mark,
+          textScaler: TextScaler.noScaling,
+          maxLines: 1,
+          style: TextStyle(
+            color: light ? const Color(0xFF32210B) : Colors.white,
+            fontWeight: FontWeight.w800,
+            fontSize: size * (mark.length > 1 ? .43 : .52),
+            height: 1,
+            letterSpacing: -.5,
+          ),
         ),
       ),
     );

@@ -84,7 +84,7 @@ class _VideoCardState extends State<VideoCard> {
   Widget build(BuildContext context) {
     final item = widget.item;
     final duration = _resolvedDuration ?? item.duration;
-    final label = duration == '-' || duration.trim().isEmpty
+    final label = widget.live || duration == '-' || duration.trim().isEmpty
         ? item.badge
         : duration;
     final colors = Theme.of(context).colorScheme;
@@ -209,7 +209,7 @@ class _VideoCardState extends State<VideoCard> {
             bottom: 5,
             child: Align(
               alignment: Alignment.bottomRight,
-              child: _badge(label),
+              child: FittedBox(fit: BoxFit.scaleDown, child: _badge(label)),
             ),
           ),
       ],

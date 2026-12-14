@@ -6,6 +6,28 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  testWidgets('live cards show a single native badge for LIVE duration', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: VideoCard(
+            item: const VideoItem(
+              url: 'https://fixture.test/live',
+              title: '直播间',
+              duration: 'LIVE',
+            ),
+            live: true,
+            onTap: () {},
+          ),
+        ),
+      ),
+    );
+    expect(find.text('直播'), findsOneWidget);
+    expect(find.text('LIVE'), findsNothing);
+  });
+
   testWidgets('Ignores a stale lookup when the same URL is reused', (
     tester,
   ) async {

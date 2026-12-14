@@ -9,9 +9,31 @@ import 'package:epickle/services/source_catalog.dart';
 import 'package:epickle/utils/http_client.dart';
 import 'package:epickle/utils/http_headers.dart';
 
+final _duration = RegExp(
+  r'^(?:\d+(?::\d{2}){1,2}|\d+\s*(?:sec|min)|\d+\s*h(?:\s*\d+\s*min)?)$',
+  caseSensitive: false,
+);
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   SharedPreferences.setMockInitialValues({});
+  test(
+    'directory duration counts include second and hour labels, excluding live and dates',
+    () {
+      for (final value in [
+        '01:59',
+        '1:02:35',
+        '69 sec',
+        '9 min',
+        '1 h 51 min',
+      ]) {
+        expect(_duration.hasMatch(value), isTrue, reason: value);
+      }
+      for (final value in ['-', 'LIVE', '发布 10-12', '2026-12-13']) {
+        expect(_duration.hasMatch(value), isFalse, reason: value);
+      }
+    },
+  );
   final enabled = Platform.environment['DIRECTORY_AUDIT'] == '1';
   if (enabled) {
     HttpOverrides.global = null;
@@ -89,11 +111,7 @@ void main() {
                   .where((v) => v.thumb?.isNotEmpty == true)
                   .length;
               result['durations'] = items
-                  .where(
-                    (v) => RegExp(
-                      r'^\d+(:\d{2}){1,2}$|^\d+\s*min$',
-                    ).hasMatch(v.duration),
-                  )
+                  .where((v) => _duration.hasMatch(v.duration.trim()))
                   .length;
               result['unique'] = items.map((v) => v.viewkey).toSet().length;
               if (items.isNotEmpty) {

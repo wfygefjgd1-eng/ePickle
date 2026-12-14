@@ -16,6 +16,7 @@ import '../services/source_catalog.dart';
 import '../services/translator.dart';
 import '../services/xvideos_api.dart';
 import '../utils/playback_helpers.dart';
+import '../widgets/huangguo_cover.dart';
 import '../widgets/mirror_picker.dart';
 import '../widgets/site_logo.dart';
 import '../widgets/tag_navigation.dart';
@@ -399,8 +400,11 @@ class _SiteTagDirectoryPageState extends State<SiteTagDirectoryPage> {
         ),
       );
     }
+    final drama = (widget.site.parserId ?? widget.site.id) == 'huangguo';
     return VideoResults(
       items: _items,
+      portrait: drama,
+      coverBuilder: drama ? huangGuoCover : null,
       controller: _scroll,
       live: widget.site.kind == SiteKind.live,
       onOpen: _openPlayer,

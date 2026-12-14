@@ -13,6 +13,7 @@ import '../services/source_catalog.dart';
 import '../services/translator.dart';
 import '../services/xvideos_api.dart';
 import '../utils/playback_helpers.dart';
+import '../widgets/huangguo_cover.dart';
 import '../widgets/site_logo.dart';
 import '../widgets/video_card.dart';
 import 'search_feed_screen.dart';
@@ -580,6 +581,7 @@ class _SearchScreenState extends State<SearchScreen> {
       );
     }
     final hasMore = _hasMore[site.id] ?? true;
+    final drama = (site.parserId ?? site.id) == 'huangguo';
     return NotificationListener<ScrollNotification>(
       onNotification: (n) {
         if (n.metrics.pixels >= n.metrics.maxScrollExtent - 240) {
@@ -590,6 +592,8 @@ class _SearchScreenState extends State<SearchScreen> {
       child: VideoResults(
         key: ValueKey(site.id),
         items: items,
+        portrait: drama,
+        coverBuilder: drama ? huangGuoCover : null,
         onOpen: (i) => _openFeed(site, i),
         resolveDuration: (site.parserId ?? site.id) == 'fangsung'
             ? (item) =>

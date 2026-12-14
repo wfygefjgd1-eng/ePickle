@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
@@ -11,9 +10,8 @@ import '../services/huangguo_api.dart';
 import '../services/short_drama_api.dart';
 import '../services/source_catalog.dart';
 import '../utils/hg_cover_log.dart';
-import '../utils/http_headers.dart';
-import '../utils/native_browser_http.dart';
 import '../utils/playback_helpers.dart';
+import '../widgets/huangguo_cover.dart';
 import '../widgets/site_search_bar.dart';
 import '../widgets/video_card.dart';
 import 'search_feed_screen.dart';
@@ -438,7 +436,7 @@ class _HuangGuoWebPageState extends State<HuangGuoWebPage> {
         controller: _scroll,
         items: _items,
         onOpen: _openPlayer,
-        coverBuilder: _buildCover,
+        coverBuilder: huangGuoCover,
         portrait: true,
         footer: _buildFooter(),
       );
@@ -479,7 +477,7 @@ class _HuangGuoWebPageState extends State<HuangGuoWebPage> {
               child: Stack(
                 fit: StackFit.expand,
                 children: [
-                  _buildCover(item),
+                  huangGuoCover(item),
                   if (item.score != null)
                     Positioned(
                       top: 6,
@@ -510,27 +508,6 @@ class _HuangGuoWebPageState extends State<HuangGuoWebPage> {
             ),
           ),
         ],
-      ),
-    );
-  }
-
-  Widget _buildCover(VideoItem item) {
-    final thumb = item.thumb;
-    if (thumb == null || thumb.isEmpty) {
-      return _coverPlaceholder();
-    }
-    return _HgCover(key: ValueKey(thumb), url: thumb);
-  }
-
-  Widget _coverPlaceholder() {
-    return Container(
-      color: Theme.of(context).colorScheme.surfaceContainerHigh,
-      child: Center(
-        child: Icon(
-          Icons.movie_creation_outlined,
-          color: Theme.of(context).colorScheme.outline,
-          size: 28,
-        ),
       ),
     );
   }
@@ -573,120 +550,6 @@ class _HuangGuoWebPageState extends State<HuangGuoWebPage> {
           style: const TextStyle(fontSize: 12),
         ),
       ),
-    );
-  }
-}
-
-/// 黄果封面加载器：优先走原生 URLSession（部分 CDN 拒绝 Dart HttpClient 的 TLS
-/// 指纹，webview 能显示而 Flutter 直连失败）；失败时记录日志并回退 dart:io 直连。
-class _HgCover extends StatefulWidget {
-  const _HgCover({super.key, required this.url});
-  final String url;
-
-  @override
-  State<_HgCover> createState() => _HgCoverState();
-}
-
-class _HgCoverState extends State<_HgCover> {
-  /// In-memory cover cache: bounded LRU (re-insertion refreshes recency).
-  static final _mem = <String, Uint8List>{};
-  static const _memLimit = 150;
-
-  Uint8List? _bytes;
-  bool _loading = false;
-
-  String get _cacheKey => widget.url;
-
-  @override
-  void initState() {
-    super.initState();
-    HgCoverLog.retrySignal.addListener(_onRetrySignal);
-    final hit = _mem.remove(_cacheKey);
-    if (hit != null) {
-      // Re-insert to refresh LRU recency.
-      _mem[_cacheKey] = hit;
-      _bytes = hit;
-    } else {
-      unawaited(_loadNative());
-    }
-  }
-
-  @override
-  void dispose() {
-    HgCoverLog.retrySignal.removeListener(_onRetrySignal);
-    super.dispose();
-  }
-
-  void _onRetrySignal() {
-    if (!mounted || _bytes != null || _loading) return;
-    unawaited(_loadNative());
-    if (mounted) setState(() {});
-  }
-
-  Future<void> _loadNative() async {
-    if (_loading) return;
-    _loading = true;
-    HgCoverLog.add('cover native try: ${widget.url}');
-    try {
-      final bytes = await NativeBrowserHttp.getBytes(
-        widget.url,
-        headers: AppHttpHeaders.forMediaUrl(widget.url),
-        timeout: const Duration(seconds: 8),
-        aesKeyHex: HuangGuoApi.mediaAesKey,
-        aesIvHex: HuangGuoApi.mediaAesIv,
-      );
-      if (!mounted) return;
-      if (bytes != null && bytes.isNotEmpty) {
-        final magic = bytes.length >= 2
-            ? '${bytes[0].toRadixString(16).padLeft(2, '0')}'
-                  '${bytes[1].toRadixString(16).padLeft(2, '0')}'
-            : 'short';
-        final isJpeg =
-            bytes.length >= 2 && bytes[0] == 0xFF && bytes[1] == 0xD8;
-        HgCoverLog.add(
-          'cover native OK ${bytes.length}B magic=$magic ${isJpeg ? 'JPEG' : ''}: '
-          '${widget.url}',
-        );
-        _mem.remove(_cacheKey);
-        _mem[_cacheKey] = bytes;
-        if (_mem.length > _memLimit) {
-          _mem.remove(_mem.keys.first);
-        }
-        setState(() => _bytes = bytes);
-      } else {
-        HgCoverLog.add('cover native FAILED: ${widget.url}');
-        setState(() {});
-      }
-    } catch (e) {
-      // 超时/网络异常不能逃逸成未处理异步错误（调用方是 unawaited）；
-      // 保持无图状态，等下一次 retrySignal 再试。
-      HgCoverLog.add('cover native error: $e ${widget.url}');
-    } finally {
-      _loading = false;
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final b = _bytes;
-    if (b != null) {
-      return Image.memory(
-        b,
-        fit: BoxFit.cover,
-        gaplessPlayback: true,
-        // Grid cells are ~100-150px wide; decode at that size to keep the
-        // image cache small instead of pinning full CDN resolution.
-        cacheWidth: 320,
-        errorBuilder: (_, __, ___) {
-          HgCoverLog.add('cover decode error: ${widget.url}');
-          return ColoredBox(
-            color: Theme.of(context).colorScheme.surfaceContainerHigh,
-          );
-        },
-      );
-    }
-    return ColoredBox(
-      color: Theme.of(context).colorScheme.surfaceContainerHigh,
     );
   }
 }

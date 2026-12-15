@@ -51,8 +51,8 @@ Future<(AppSettings, LayoutSettings)> _start(
   PackageInfo.setMockInitialValues(
     appName: 'ePickle',
     packageName: 'com.epickle.player',
-    version: '2.8.77',
-    buildNumber: '360',
+    version: '2.8.78',
+    buildNumber: '361',
     buildSignature: '',
   );
   final settings = AppSettings();
@@ -197,7 +197,7 @@ void main() {
       final (s, layout) = await _start(t);
       final sites = layout.enabledVideoSites;
       final lives = layout.enabledLiveSites;
-      expect(find.text('v2.8.77'), findsOneWidget);
+      expect(find.text('v2.8.78'), findsOneWidget);
       expect(
         t.getTopLeft(_key('open_${lives.first.id}')).dy,
         lessThan(t.getTopLeft(_key('open_${sites.first.id}')).dy),

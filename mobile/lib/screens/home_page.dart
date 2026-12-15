@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:provider/provider.dart';
 
+import '../app_identity.dart';
 import '../models/video_item.dart';
 import '../services/app_settings.dart';
 import '../services/appearance.dart';
@@ -382,8 +383,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               title: original
                   ? Text(
                       _versionLabel.isEmpty
-                          ? 'ePickle'
-                          : 'ePickle $_versionLabel',
+                          ? appDisplayName
+                          : '$appDisplayName $_versionLabel',
                     )
                   : Row(
                       crossAxisAlignment: CrossAxisAlignment.center,
@@ -392,7 +393,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                           child: FittedBox(
                             fit: BoxFit.scaleDown,
                             child: Text(
-                              'ePickle',
+                              appDisplayName,
                               style: TextStyle(
                                 fontSize: 32,
                                 fontWeight: FontWeight.w800,

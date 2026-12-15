@@ -20,6 +20,9 @@ on:
 permissions:
   contents: write
 
+env:
+  MOBILE_NAME: GaN
+
 jobs:
   quality:
     runs-on: ubuntu-latest
@@ -86,8 +89,8 @@ jobs:
           mkdir -p build/dist
           VER=$(grep '^version:' pubspec.yaml | head -1 | sed 's/version: //;s/+.*//')
           cp -f build/app/outputs/flutter-apk/app-release.apk \
-            "build/dist/ePickle-v${VER}-Android.apk"
-          (cd build/dist && shasum -a 256 "ePickle-v${VER}-Android.apk" > SHA256-Android.txt)
+            "build/dist/${MOBILE_NAME}-v${VER}-Android.apk"
+          (cd build/dist && shasum -a 256 "${MOBILE_NAME}-v${VER}-Android.apk" > SHA256-Android.txt)
           ls -lh build/dist/
           echo "VER=$VER" >> "$GITHUB_ENV"
 
@@ -220,7 +223,7 @@ jobs:
           fi
 
           mkdir -p build/dist
-          IPA="build/dist/ePickle-v${VER}-iOS.ipa"
+          IPA="build/dist/${MOBILE_NAME}-v${VER}-iOS.ipa"
           python3 <<PY
           import os, zipfile
           stage = "$STAGE"
@@ -280,11 +283,12 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          APK=$(find artifacts/android-apk -maxdepth 1 -name 'ePickle-*-Android.apk')
+          APK=$(find artifacts/android-apk -maxdepth 1 -name "${MOBILE_NAME}-v*-Android.apk")
           test -f "$APK"
-          VER=$(basename "$APK" | sed -n 's/^ePickle-v\(.*\)-Android\.apk$/\1/p')
+          VER=$(basename "$APK" -Android.apk)
+          VER=${VER#"${MOBILE_NAME}-v"}
           test -n "$VER"
-          IPA="artifacts/ios-ipa/ePickle-v${VER}-iOS.ipa"
+          IPA="artifacts/ios-ipa/${MOBILE_NAME}-v${VER}-iOS.ipa"
           test -f "$IPA"
           SHA_A=artifacts/android-apk/SHA256-Android.txt
           SHA_I=artifacts/ios-ipa/SHA256-iOS.txt
@@ -297,14 +301,14 @@ jobs:
           fi
 
           NOTES=$(cat <<EOF
-          ## 稳定版 ePickle v${VER}
+          ## ${MOBILE_NAME} ${VER}
 
           ## 下载
 
           | 平台 | 文件 | 说明 |
           |------|------|------|
-          | **Android** | \`ePickle-v${VER}-Android.apk\` | 可直接安装（debug 签名，自用侧载） |
-          | **iOS** | \`ePickle-v${VER}-iOS.ipa\` | **未签名**，需 Sideloadly / 全能签 / TrollStore 等自签 |
+          | **Android** | \`${MOBILE_NAME}-v${VER}-Android.apk\` | ARM64，调试证书签名，证书不同时无法覆盖安装 |
+          | **iOS** | \`${MOBILE_NAME}-v${VER}-iOS.ipa\` | **未签名**，需 Sideloadly / 全能签 / TrollStore 等自签 |
 
           ## 更新说明 (v${VER})
 
@@ -323,7 +327,7 @@ jobs:
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$TAG" "${ARGS[@]}" --repo "$GITHUB_REPOSITORY" --clobber
             gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" \
-              --title "v${VER} — ePickle 稳定版" \
+              --title "${MOBILE_NAME} ${VER}" \
               --notes "$NOTES"
           else
             TAG_ARGS=(--target "$GITHUB_SHA")
@@ -331,6 +335,6 @@ jobs:
               TAG_ARGS=(--verify-tag)
             fi
             gh release create "$TAG" "${ARGS[@]}" "${TAG_ARGS[@]}" --repo "$GITHUB_REPOSITORY" \
-              --title "v${VER} — ePickle 稳定版" \
+              --title "${MOBILE_NAME} ${VER}" \
               --notes "$NOTES"
           fi

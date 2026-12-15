@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import 'app_identity.dart';
 import 'app_theme.dart';
 import 'screens/home_page.dart';
 import 'services/appearance.dart';
@@ -49,7 +50,7 @@ class PlayerApp extends StatelessWidget {
       child: Selector<AppSettings, AppTone>(
         selector: (_, value) => value.appearance.tone,
         builder: (context, tone, _) => MaterialApp(
-          title: 'ePickle',
+          title: appDisplayName,
           debugShowCheckedModeBanner: false,
           theme: AppTheme.light,
           darkTheme: tone == AppTone.orange ? AppTheme.orange : AppTheme.blue,

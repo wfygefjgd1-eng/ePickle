@@ -48,6 +48,7 @@ void main() {
     await tester.pump();
     expect(find.byType(MaterialApp), findsOneWidget);
     final app = find.byType(MaterialApp);
+    expect(tester.widget<MaterialApp>(app).title, 'GaN');
     expect(tester.widget<MaterialApp>(app).themeMode, ThemeMode.system);
     expect(tester.widget<MaterialApp>(app).theme!.brightness, Brightness.light);
     expect(
@@ -91,6 +92,6 @@ void main() {
     final searchBar = find.byKey(const ValueKey('home_search_bar'));
     expect(tester.getBottomRight(searchField).dy, lessThan(220));
     expect(tester.getSize(searchBar).height, lessThan(70));
-    expect(find.textContaining('ePickle'), findsOneWidget);
+    expect(find.textContaining('GaN'), findsOneWidget);
   });
 }

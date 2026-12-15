@@ -49,10 +49,10 @@ Future<(AppSettings, LayoutSettings)> _start(
   addTearDown(t.view.reset);
   addTearDown(t.platformDispatcher.clearTextScaleFactorTestValue);
   PackageInfo.setMockInitialValues(
-    appName: 'ePickle',
+    appName: 'GaN',
     packageName: 'com.epickle.player',
-    version: '2.8.78',
-    buildNumber: '361',
+    version: '2.8.79',
+    buildNumber: '362',
     buildSignature: '',
   );
   final settings = AppSettings();
@@ -153,6 +153,7 @@ void main() {
       expect(s.appearance.tone, AppTone.blue);
       await _tap(t, find.text('完成'));
       expect(find.byTooltip('切换分组列表'), findsNothing);
+      expect(find.text('GaN 2.8.79'), findsOneWidget);
       await _stop(t);
     },
   );
@@ -197,7 +198,8 @@ void main() {
       final (s, layout) = await _start(t);
       final sites = layout.enabledVideoSites;
       final lives = layout.enabledLiveSites;
-      expect(find.text('v2.8.78'), findsOneWidget);
+      expect(find.text('GaN'), findsOneWidget);
+      expect(find.text('v2.8.79'), findsOneWidget);
       expect(
         t.getTopLeft(_key('open_${lives.first.id}')).dy,
         lessThan(t.getTopLeft(_key('open_${sites.first.id}')).dy),
@@ -212,6 +214,7 @@ void main() {
       expect(_key('open_${sites.last.id}'), findsOneWidget);
       await _tap(t, find.byTooltip('切换分组列表'));
       expect(s.appearance.home, HomeLayout.grouped);
+      expect(find.text('GaN'), findsOneWidget);
       expect(s.appearance.tags, TagLayout.horizontal);
       expect(s.appearance.videos, VideoLayout.grid);
       final restored = AppSettings();

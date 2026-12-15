@@ -246,7 +246,8 @@ class VideoResults extends StatefulWidget {
     super.key,
     required this.items,
     required this.onOpen,
-    required this.footer,
+    this.footer = const SizedBox.shrink(),
+    this.preview = false,
     this.controller,
     this.live = false,
     this.coverBuilder,
@@ -258,6 +259,9 @@ class VideoResults extends StatefulWidget {
   final List<VideoItem> items;
   final ValueChanged<int> onOpen;
   final Widget footer;
+
+  /// One grid row or two list rows inside a scrolling group of search hits.
+  final bool preview;
   final ScrollController? controller;
   final bool live;
   final Widget Function(VideoItem)? coverBuilder;
@@ -270,13 +274,14 @@ class VideoResults extends StatefulWidget {
 }
 
 class _VideoResultsState extends State<VideoResults> {
-  final _ownController = ScrollController();
-  ScrollController get _scroll => widget.controller ?? _ownController;
+  ScrollController? _ownController;
+  ScrollController get _scroll =>
+      widget.controller ?? (_ownController ??= ScrollController());
   ({int columns, double stride})? _geometry;
 
   @override
   void dispose() {
-    _ownController.dispose();
+    _ownController?.dispose();
     super.dispose();
   }
 
@@ -333,6 +338,28 @@ class _VideoResultsState extends State<VideoResults> {
           final coverHeight = thumb * (widget.portrait ? 4 / 3 : .63);
           final textHeight = scale.scale(old ? 14 : 15) * 4 + (old ? 16 : 0);
           height = math.max(coverHeight, textHeight) + (old ? 10 : 28);
+        }
+        if (widget.preview) {
+          // The outer platform list owns scrolling, paging and lazy loading.
+          // Use exactly the same card geometry as the full result list.
+          final count = math.min(widget.items.length, grid ? columns : 2);
+          return Padding(
+            padding: EdgeInsets.symmetric(horizontal: grid ? 12 : 0),
+            child: Flex(
+              direction: grid ? Axis.horizontal : Axis.vertical,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                for (var i = 0; i < count; i++) ...[
+                  if (grid && i > 0) const SizedBox(width: gap),
+                  SizedBox(
+                    width: grid ? tileWidth : size.maxWidth,
+                    height: height,
+                    child: card(context, i),
+                  ),
+                ],
+              ],
+            ),
+          );
         }
         _rememberGeometry(columns, height + (grid ? gap : 0));
         return CustomScrollView(

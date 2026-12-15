@@ -52,7 +52,7 @@ Future<(AppSettings, LayoutSettings)> _start(
     appName: 'ePickle',
     packageName: 'com.epickle.player',
     version: '2.8.77',
-    buildNumber: '359',
+    buildNumber: '360',
     buildSignature: '',
   );
   final settings = AppSettings();
@@ -149,9 +149,44 @@ void main() {
       expect(restarted.appearance.encode(), s.appearance.encode());
       await _tap(t, find.text('恢复上版外观'));
       expect(s.appearance.preset, LayoutPreset.original);
+      expect(s.appearance.search, SearchLayout.original);
       expect(s.appearance.tone, AppTone.blue);
       await _tap(t, find.text('完成'));
       expect(find.byTooltip('切换分组列表'), findsNothing);
+      await _stop(t);
+    },
+  );
+
+  testWidgets(
+    'the search switch updates the home field and results and saves its choice',
+    (t) async {
+      final (s, _) = await _start(t);
+      final initial = s.appearance;
+      final field = _key('global_search_surface');
+      expect(field, findsOneWidget);
+      await _tap(t, find.byTooltip('设置'));
+      expect(find.text('搜索样式'), findsOneWidget);
+      await _tap(t, find.text('原版'));
+      await _tap(t, find.text('完成'));
+      expect(field, findsNothing);
+      final restored = AppSettings();
+      await restored.load();
+      expect(
+        restored.appearance.encode(),
+        initial.copyWith(search: SearchLayout.original).encode(),
+      );
+      await _tap(t, find.byTooltip('搜索'));
+      expect(_key('compact_site_selector'), findsOneWidget);
+      await t.pageBack();
+      await t.pumpAndSettle();
+      await _tap(t, find.byTooltip('设置'));
+      await _tap(t, find.text('新版'));
+      await _tap(t, find.text('完成'));
+      expect(field, findsOneWidget);
+      expect(s.appearance.encode(), initial.encode());
+      await _tap(t, _key('submit_search'));
+      expect(find.text('搜索视频'), findsOneWidget);
+      expect(field, findsOneWidget);
       await _stop(t);
     },
   );

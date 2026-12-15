@@ -3,6 +3,8 @@ import 'package:flutter/scheduler.dart';
 import 'package:provider/provider.dart';
 
 import '../models/video_item.dart';
+import '../services/app_settings.dart';
+import '../services/appearance.dart';
 import '../services/generic_site_api.dart';
 import '../services/huangguo_api.dart';
 import '../services/langmei_api.dart';
@@ -13,16 +15,19 @@ import '../services/source_catalog.dart';
 import '../services/translator.dart';
 import '../services/xvideos_api.dart';
 import '../utils/playback_helpers.dart';
+import '../widgets/global_search_field.dart';
 import '../widgets/huangguo_cover.dart';
+import '../widgets/search_platform_bar.dart';
 import '../widgets/site_logo.dart';
 import '../widgets/video_card.dart';
 import 'search_feed_screen.dart';
 
-/// Multi-site search: left site tabs, right results for the selected site.
+/// Both search layouts share a single query, paging and playback session.
 class SearchScreen extends StatefulWidget {
-  const SearchScreen({super.key, this.initialQuery});
+  const SearchScreen({super.key, this.initialQuery, this.onQueryChanged});
 
   final String? initialQuery;
+  final ValueChanged<String>? onQueryChanged;
 
   @override
   State<SearchScreen> createState() => _SearchScreenState();
@@ -36,6 +41,7 @@ class _SearchScreenState extends State<SearchScreen> {
   final _queryBySite = <String, String>{};
   int _searchGen = 0;
   String? _activeSiteId;
+  PageStorageBucket _positions = PageStorageBucket();
 
   final Map<String, List<VideoItem>> _results = {};
   final Map<String, bool> _loading = {};
@@ -45,19 +51,34 @@ class _SearchScreenState extends State<SearchScreen> {
 
   static const _maxResultsPerSrc = 200;
 
-  List<SiteDef> get _sites {
-    final layout = context.read<LayoutSettings>();
-    return layout.enabledVideoSites
-        .where((s) => s.ready && s.searchable)
-        .toList(growable: false);
+  List<SiteDef> _sites(LayoutSettings layout) => layout.enabledVideoSites
+      .where((s) => s.ready && s.searchable)
+      .toList(growable: false);
+
+  void _selectPlatform(String? id) {
+    _unfocus();
+    if (id != _activeSiteId) setState(() => _activeSiteId = id);
   }
 
-  String? _effectiveActiveId(List<SiteDef> sites) {
-    if (sites.isEmpty) return _activeSiteId;
-    if (_activeSiteId == null || !sites.any((s) => s.id == _activeSiteId)) {
-      return sites.first.id;
-    }
-    return _activeSiteId;
+  void _resetResults() {
+    _positions = PageStorageBucket();
+    _queryBySite.clear();
+    _results.clear();
+    _error.clear();
+    _loading.clear();
+    _page.clear();
+    _hasMore.clear();
+  }
+
+  void _clearSearch() {
+    if (_lastQuery.isEmpty) return;
+    setState(() {
+      ++_searchGen;
+      _lastQuery = '';
+      _activeSiteId = null;
+      _resetResults();
+    });
+    widget.onQueryChanged?.call('');
   }
 
   @override
@@ -86,26 +107,25 @@ class _SearchScreenState extends State<SearchScreen> {
 
   Future<void> _runAll() async {
     final q = _controller.text.trim();
-    if (q.isEmpty) return;
+    if (q.isEmpty) {
+      _clearSearch();
+      _focus.requestFocus();
+      return;
+    }
     _unfocus();
+    if (q == _lastQuery && _loading.values.any((busy) => busy)) return;
+    final sites = _sites(context.read<LayoutSettings>());
     final gen = ++_searchGen;
-    _lastQuery = q;
-    _queryBySite.clear();
 
-    final sites = _sites;
-    if (sites.isEmpty) return;
-
-    final validatedActiveId = _effectiveActiveId(sites);
     setState(() {
-      _activeSiteId = validatedActiveId;
+      _lastQuery = q;
+      _resetResults();
       for (final s in sites) {
-        _results[s.id] = [];
-        _error[s.id] = null;
         _loading[s.id] = true;
-        _page[s.id] = 1;
-        _hasMore[s.id] = true;
       }
     });
+    widget.onQueryChanged?.call(q);
+    if (sites.isEmpty) return;
 
     final tr = context.read<Translator>();
     final needsTranslation = tr.containsChinese(q);
@@ -165,10 +185,12 @@ class _SearchScreenState extends State<SearchScreen> {
   }) async {
     final id = site.id;
     if (!mounted || gen != _searchGen) return;
-    setState(() {
-      _loading[id] = true;
-      _error[id] = null;
-    });
+    if (_loading[id] != true) {
+      setState(() {
+        _loading[id] = true;
+        _error[id] = null;
+      });
+    }
     try {
       final list = await _fetchPage(site, query, page);
       if (!mounted || gen != _searchGen) return;
@@ -215,13 +237,23 @@ class _SearchScreenState extends State<SearchScreen> {
     await _searchOne(site, q, next, replace: false, gen: _searchGen);
   }
 
+  void _retry(SiteDef site) {
+    final q = _queryBySite[site.id];
+    if (q == null || _loading[site.id] == true) return;
+    if (_results[site.id]?.isNotEmpty == true) {
+      _loadMore(site);
+    } else {
+      _searchOne(site, q, 1, replace: true, gen: _searchGen);
+    }
+  }
+
   // 双击防抖：同一结果列表被压栈两次会让第一次返回"看起来没反应"。
   bool _navLock = false;
 
   Future<void> _openFeed(SiteDef site, int index) async {
     if (_navLock) return;
     final items = _results[site.id] ?? [];
-    if (items.isEmpty) return;
+    if (index < 0 || index >= items.length) return;
     final source = site.isLangmeiParser
         ? SearchSource.langmei
         : switch (site.id) {
@@ -265,27 +297,196 @@ class _SearchScreenState extends State<SearchScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final sites = context
-        .watch<LayoutSettings>()
-        .enabledVideoSites
-        .where((s) => s.ready && s.searchable)
-        .toList(growable: false);
-    final activeId = _effectiveActiveId(sites);
-    SiteDef? activeSite;
-    for (final s in sites) {
-      if (s.id == activeId) {
-        activeSite = s;
-        break;
-      }
+    final sites = _sites(context.watch<LayoutSettings>());
+    final selected = sites.where((s) => s.id == _activeSiteId).firstOrNull;
+    final layout = context.select<AppSettings?, SearchLayout>(
+      (s) => s?.appearance.search ?? SearchLayout.original,
+    );
+    if (layout == SearchLayout.original) {
+      return _original(sites, selected ?? sites.firstOrNull);
     }
-    activeSite ??= sites.isEmpty ? null : sites.first;
-    final items = activeSite == null
-        ? const <VideoItem>[]
-        : (_results[activeSite.id] ?? []);
-    final loading = activeSite == null
-        ? false
-        : (_loading[activeSite.id] ?? false);
-    final err = activeSite == null ? null : _error[activeSite.id];
+    final single = sites.length == 1 ? sites.first : selected;
+    final canPop = Navigator.of(context).canPop();
+    final colors = Theme.of(context).colorScheme;
+    return Scaffold(
+      appBar: AppBar(
+        automaticallyImplyLeading: false,
+        leading: canPop ? BackButton(color: colors.primary) : null,
+        leadingWidth: 48,
+        toolbarHeight: 64,
+        titleSpacing: 0,
+        title: Padding(
+          padding: EdgeInsets.only(left: canPop ? 0 : 16, right: 16),
+          child: GlobalSearchField(
+            controller: _controller,
+            focusNode: _focus,
+            autofocus: widget.initialQuery?.trim().isNotEmpty != true,
+            onSearch: _runAll,
+            onClear: _clearSearch,
+          ),
+        ),
+      ),
+      body: SafeArea(
+        top: false,
+        bottom: false,
+        child: LayoutBuilder(
+          builder: (context, size) {
+            if (size.maxHeight < 52) return const SizedBox.shrink();
+            if (sites.isEmpty) {
+              return _message(
+                Icons.public_off_outlined,
+                '暂无可搜索的平台',
+                '可以在设置的“管理平台”中开启点播平台',
+              );
+            }
+            if (_lastQuery.isEmpty) {
+              return _message(
+                Icons.search_rounded,
+                '搜索视频',
+                '输入关键词，同时搜索 ${sites.length} 个平台',
+              );
+            }
+            final platforms = [
+              for (final s in sites)
+                (
+                  site: s,
+                  count: _results[s.id]?.length ?? 0,
+                  busy: _loading[s.id] == true,
+                  failed: _error[s.id] != null,
+                ),
+            ];
+            final pending = platforms.any((p) => p.busy);
+            return Column(
+              children: [
+                if (sites.length > 1 && size.maxHeight >= 120)
+                  SearchPlatformBar(
+                    platforms: platforms,
+                    selected: single?.id,
+                    onSelect: _selectPlatform,
+                  ),
+                SizedBox(
+                  height: 6,
+                  child: pending && single == null
+                      ? const Align(
+                          alignment: Alignment.bottomCenter,
+                          child: LinearProgressIndicator(minHeight: 2),
+                        )
+                      : null,
+                ),
+                Expanded(
+                  child: PageStorage(
+                    key: ValueKey(_searchGen),
+                    bucket: _positions,
+                    child: single == null
+                        ? _overview(sites, pending)
+                        : _buildResultsBody(single),
+                  ),
+                ),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+  Widget _message(
+    IconData icon,
+    String title,
+    String detail, {
+    Widget? action,
+  }) {
+    final colors = Theme.of(context).colorScheme;
+    return Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 44, color: colors.onSurfaceVariant),
+            const SizedBox(height: 12),
+            Text(
+              title,
+              style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w600),
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 6),
+            Text(
+              detail,
+              style: TextStyle(fontSize: 15, color: colors.onSurfaceVariant),
+              textAlign: TextAlign.center,
+            ),
+            if (action != null) ...[const SizedBox(height: 10), action],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _overview(List<SiteDef> sites, bool pending) {
+    // Insert each platform when it returns. A slow response cannot push the
+    // currently visible groups down while the user is scrolling.
+    final available = {for (final site in sites) site.id: site};
+    final hits = [
+      for (final entry in _results.entries)
+        if (entry.value.isNotEmpty && available.containsKey(entry.key))
+          available[entry.key]!,
+    ];
+    final failed = sites
+        .where(
+          (s) => _error[s.id] != null && _results[s.id]?.isNotEmpty != true,
+        )
+        .toList();
+    final retry = failed.isEmpty
+        ? null
+        : TextButton.icon(
+            icon: const Icon(Icons.refresh_rounded, size: 20),
+            label: Text('重试失败的平台（${failed.length}）'),
+            onPressed: () => failed.forEach(_retry),
+          );
+    if (hits.isEmpty) {
+      if (pending) {
+        return _message(
+          Icons.manage_search_rounded,
+          '正在搜索',
+          '正在查询 ${sites.length} 个平台',
+        );
+      }
+      final allFailed = failed.length == sites.length;
+      return _message(
+        allFailed ? Icons.cloud_off_rounded : Icons.search_off_rounded,
+        allFailed ? '暂时无法获取结果' : '没有找到相关视频',
+        allFailed ? '请检查网络后重试' : '换个关键词试试',
+        action: retry,
+      );
+    }
+    return ListView.builder(
+      key: const PageStorageKey('search_overview'),
+      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+      padding: EdgeInsets.only(
+        bottom: MediaQuery.viewPaddingOf(context).bottom + 16,
+      ),
+      itemCount: hits.length + (retry == null ? 0 : 1),
+      itemBuilder: (context, i) {
+        if (i == hits.length) return Center(child: retry);
+        final site = hits[i];
+        final items = _results[site.id]!;
+        return Column(
+          key: ValueKey('search_section_${site.id}'),
+          children: [
+            SearchGroupHeading(
+              site: site,
+              count: items.length,
+              onTap: () => _selectPlatform(site.id),
+            ),
+            _videos(site, items, preview: true),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _original(List<SiteDef> sites, SiteDef? activeSite) {
     final canPop = Navigator.of(context).canPop();
 
     final keyboard = MediaQuery.viewInsetsOf(context).bottom;
@@ -306,11 +507,10 @@ class _SearchScreenState extends State<SearchScreen> {
               child: LayoutBuilder(
                 builder: (context, constraints) {
                   final compact = constraints.maxWidth < 600;
-                  final results = _buildResultsBody(
-                    activeSite,
-                    items,
-                    loading,
-                    err,
+                  final results = PageStorage(
+                    key: ValueKey(_searchGen),
+                    bucket: _positions,
+                    child: _buildResultsBody(activeSite),
                   );
                   if (compact) {
                     final height =
@@ -435,7 +635,7 @@ class _SearchScreenState extends State<SearchScreen> {
             width: horizontal ? 128 : null,
             child: InkWell(
               borderRadius: horizontal ? BorderRadius.circular(8) : null,
-              onTap: () => setState(() => _activeSiteId = site.id),
+              onTap: () => _selectPlatform(site.id),
               child: Container(
                 padding: EdgeInsets.symmetric(
                   horizontal: 8,
@@ -516,12 +716,7 @@ class _SearchScreenState extends State<SearchScreen> {
     );
   }
 
-  Widget _buildResultsBody(
-    SiteDef? site,
-    List<VideoItem> items,
-    bool loading,
-    String? err,
-  ) {
+  Widget _buildResultsBody(SiteDef? site) {
     if (site == null) {
       return Center(
         child: Text(
@@ -532,6 +727,9 @@ class _SearchScreenState extends State<SearchScreen> {
         ),
       );
     }
+    final items = _results[site.id] ?? const <VideoItem>[];
+    final loading = _loading[site.id] ?? false;
+    final err = _error[site.id];
     if (loading && items.isEmpty) {
       return const Center(child: CircularProgressIndicator());
     }
@@ -555,14 +753,7 @@ class _SearchScreenState extends State<SearchScreen> {
                 style: FilledButton.styleFrom(
                   backgroundColor: Theme.of(context).colorScheme.primary,
                 ),
-                onPressed: () {
-                  final q = _queryBySite[site.id];
-                  if (q == null) {
-                    _runAll();
-                  } else {
-                    _searchOne(site, q, 1, replace: true, gen: _searchGen);
-                  }
-                },
+                onPressed: () => _retry(site),
                 child: const Text('重试'),
               ),
             ],
@@ -581,29 +772,31 @@ class _SearchScreenState extends State<SearchScreen> {
       );
     }
     final hasMore = _hasMore[site.id] ?? true;
-    final drama = (site.parserId ?? site.id) == 'huangguo';
     return NotificationListener<ScrollNotification>(
       onNotification: (n) {
-        if (n.metrics.pixels >= n.metrics.maxScrollExtent - 240) {
-          if (hasMore && !loading) _loadMore(site);
+        if (n.depth == 0 &&
+            n.metrics.extentAfter <= 240 &&
+            hasMore &&
+            !loading &&
+            err == null) {
+          _loadMore(site);
         }
         return false;
       },
-      child: VideoResults(
-        key: ValueKey(site.id),
-        items: items,
-        portrait: drama,
-        coverBuilder: drama ? huangGuoCover : null,
-        onOpen: (i) => _openFeed(site, i),
-        resolveDuration: (site.parserId ?? site.id) == 'fangsung'
-            ? (item) =>
-                  context.read<GenericSiteApi>().resolveFeedDuration(site, item)
-            : null,
+      child: _videos(
+        site,
+        items,
         footer: Padding(
           padding: const EdgeInsets.all(12),
           child: Center(
             child: loading
                 ? const CircularProgressIndicator.adaptive()
+                : err != null
+                ? TextButton.icon(
+                    onPressed: () => _retry(site),
+                    icon: const Icon(Icons.refresh_rounded, size: 18),
+                    label: const Text('重试加载'),
+                  )
                 : hasMore
                 ? TextButton(
                     onPressed: () => _loadMore(site),
@@ -618,6 +811,30 @@ class _SearchScreenState extends State<SearchScreen> {
           ),
         ),
       ),
+    );
+  }
+
+  Widget _videos(
+    SiteDef site,
+    List<VideoItem> items, {
+    bool preview = false,
+    Widget footer = const SizedBox.shrink(),
+  }) {
+    final parser = site.parserId ?? site.id;
+    final drama = parser == 'huangguo';
+    return VideoResults(
+      key: PageStorageKey('search_videos_${site.id}'),
+      items: items,
+      preview: preview,
+      portrait: drama,
+      coverBuilder: drama ? huangGuoCover : null,
+      onOpen: (i) => _openFeed(site, i),
+      resolveDuration: parser == 'fangsung'
+          ? (item) =>
+                context.read<GenericSiteApi>().resolveFeedDuration(site, item)
+          : null,
+      footer: footer,
+      bottomPadding: MediaQuery.viewPaddingOf(context).bottom + 12,
     );
   }
 }

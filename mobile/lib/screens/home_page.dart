@@ -18,6 +18,7 @@ import '../services/phub_api.dart';
 import '../services/source_catalog.dart';
 import '../services/xvideos_api.dart';
 import '../utils/playback_helpers.dart';
+import '../widgets/global_search_field.dart';
 import '../widgets/home_platforms.dart';
 import '../widgets/player_settings_sheet.dart';
 import 'huangguo_web_page.dart';
@@ -142,11 +143,21 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   Future<void> _onHomeSearch() async {
     if (_navLock) return;
     _navLock = true;
+    _focusNode.unfocus();
     try {
       final q = _searchCtrl.text.trim();
       await Navigator.of(context).push(
         MaterialPageRoute(
-          builder: (_) => SearchScreen(initialQuery: q.isEmpty ? null : q),
+          builder: (_) => SearchScreen(
+            initialQuery: q.isEmpty ? null : q,
+            onQueryChanged: (query) {
+              if (!mounted || _searchCtrl.text == query) return;
+              _searchCtrl.value = TextEditingValue(
+                text: query,
+                selection: TextSelection.collapsed(offset: query.length),
+              );
+            },
+          ),
         ),
       );
     } finally {
@@ -450,12 +461,23 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         bottom: false,
         child: Column(
           children: [
-            _HomeSearchBar(
-              controller: _searchCtrl,
-              focusNode: _focusNode,
-              original: original,
-              onSearch: _onHomeSearch,
-            ),
+            if (appearance.search == SearchLayout.unified)
+              Padding(
+                key: const ValueKey('home_search_bar'),
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 6),
+                child: GlobalSearchField(
+                  controller: _searchCtrl,
+                  focusNode: _focusNode,
+                  onSearch: _onHomeSearch,
+                ),
+              )
+            else
+              _OriginalHomeSearchBar(
+                controller: _searchCtrl,
+                focusNode: _focusNode,
+                original: original,
+                onSearch: _onHomeSearch,
+              ),
             Expanded(
               child: ValueListenableBuilder<bool>(
                 valueListenable: MirrorRanker.instance.probing,
@@ -598,8 +620,8 @@ class _HeaderButton extends StatelessWidget {
   );
 }
 
-class _HomeSearchBar extends StatelessWidget {
-  const _HomeSearchBar({
+class _OriginalHomeSearchBar extends StatelessWidget {
+  const _OriginalHomeSearchBar({
     required this.controller,
     required this.focusNode,
     required this.original,

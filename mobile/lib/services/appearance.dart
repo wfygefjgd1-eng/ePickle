@@ -18,6 +18,8 @@ enum TagLayout { horizontal, sidebar }
 
 enum VideoLayout { grid, list, original }
 
+enum SearchLayout { unified, original }
+
 /// A preset changes presentation only. Platform visibility, order and playback
 /// preferences belong to their own settings and are left untouched.
 enum LayoutPreset {
@@ -58,6 +60,7 @@ class Appearance {
     this.home = HomeLayout.grid,
     this.tags = TagLayout.horizontal,
     this.videos = VideoLayout.grid,
+    this.search = SearchLayout.unified,
     this.liveFirst = true,
   });
 
@@ -65,8 +68,10 @@ class Appearance {
   final HomeLayout home;
   final TagLayout tags;
   final VideoLayout videos;
+  final SearchLayout search;
   final bool liveFirst;
 
+  // Search is independent of the home, tag and video layout presets.
   LayoutPreset? get preset => LayoutPreset.values
       .where(
         (p) =>
@@ -82,6 +87,7 @@ class Appearance {
     home: preset.home,
     tags: preset.tags,
     videos: preset.videos,
+    search: search,
     liveFirst: preset.liveFirst,
   );
 
@@ -90,12 +96,14 @@ class Appearance {
     HomeLayout? home,
     TagLayout? tags,
     VideoLayout? videos,
+    SearchLayout? search,
     bool? liveFirst,
   }) => Appearance(
     tone: tone ?? this.tone,
     home: home ?? this.home,
     tags: tags ?? this.tags,
     videos: videos ?? this.videos,
+    search: search ?? this.search,
     liveFirst: liveFirst ?? this.liveFirst,
   );
 
@@ -104,6 +112,7 @@ class Appearance {
     'home': home.name,
     'tags': tags.name,
     'videos': videos.name,
+    'search': search.name,
     'liveFirst': liveFirst,
   });
 
@@ -124,6 +133,7 @@ class Appearance {
         home: read('home', HomeLayout.values),
         tags: read('tags', TagLayout.values),
         videos: read('videos', VideoLayout.values),
+        search: read('search', SearchLayout.values),
         liveFirst: values['liveFirst'] is bool
             ? values['liveFirst'] as bool
             : null,

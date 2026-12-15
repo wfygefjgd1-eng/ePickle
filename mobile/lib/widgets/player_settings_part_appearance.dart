@@ -47,6 +47,16 @@ class _AppearanceControls extends StatelessWidget {
             ],
           ),
         ),
+        _SegmentRow<SearchLayout>(
+          label: '搜索样式',
+          selected: value.search,
+          options: const {
+            SearchLayout.unified: '新版',
+            SearchLayout.original: '原版',
+          },
+          onChange: (search) =>
+              settings.setAppearance(value.copyWith(search: search)),
+        ),
         _GroupExpansion(
           title: '分别调整布局',
           subtitle: Text(preset?.label ?? '自定义'),
@@ -98,6 +108,7 @@ class _AppearanceControls extends StatelessWidget {
           ),
           onPressed: () => settings.setAppearance(
             Appearance(
+              search: SearchLayout.original,
               tone: value.tone == AppTone.orange
                   ? AppTone.orange
                   : AppTone.blue,

@@ -51,8 +51,8 @@ Future<(AppSettings, LayoutSettings)> _start(
   PackageInfo.setMockInitialValues(
     appName: 'GaN',
     packageName: 'com.epickle.player',
-    version: '2.8.79',
-    buildNumber: '362',
+    version: '2.8.80',
+    buildNumber: '363',
     buildSignature: '',
   );
   final settings = AppSettings();
@@ -128,6 +128,7 @@ void main() {
       t.platformDispatcher.platformBrightnessTestValue = Brightness.dark;
       await t.pumpAndSettle();
       await _tap(t, find.byTooltip('设置'));
+      await _tap(t, find.text('外观与布局'));
       await _tap(t, find.text('浅色'));
       expect(s.appearance.tone, AppTone.light);
       expect(current(), Brightness.light);
@@ -153,7 +154,7 @@ void main() {
       expect(s.appearance.tone, AppTone.blue);
       await _tap(t, find.text('完成'));
       expect(find.byTooltip('切换分组列表'), findsNothing);
-      expect(find.text('GaN 2.8.79'), findsOneWidget);
+      expect(find.text('GaN 2.8.80'), findsOneWidget);
       await _stop(t);
     },
   );
@@ -166,6 +167,7 @@ void main() {
       final field = _key('global_search_surface');
       expect(field, findsOneWidget);
       await _tap(t, find.byTooltip('设置'));
+      await _tap(t, find.text('外观与布局'));
       expect(find.text('搜索样式'), findsOneWidget);
       await _tap(t, find.text('原版'));
       await _tap(t, find.text('完成'));
@@ -181,6 +183,7 @@ void main() {
       await t.pageBack();
       await t.pumpAndSettle();
       await _tap(t, find.byTooltip('设置'));
+      await _tap(t, find.text('外观与布局'));
       await _tap(t, find.text('新版'));
       await _tap(t, find.text('完成'));
       expect(field, findsOneWidget);
@@ -199,7 +202,7 @@ void main() {
       final sites = layout.enabledVideoSites;
       final lives = layout.enabledLiveSites;
       expect(find.text('GaN'), findsOneWidget);
-      expect(find.text('v2.8.79'), findsOneWidget);
+      expect(find.text('v2.8.80'), findsOneWidget);
       expect(
         t.getTopLeft(_key('open_${lives.first.id}')).dy,
         lessThan(t.getTopLeft(_key('open_${sites.first.id}')).dy),
@@ -392,6 +395,7 @@ void main() {
         lessThan(t.getTopLeft(_key('open_xvideos')).dy),
       );
       await _tap(t, find.byTooltip('设置'));
+      await _tap(t, find.text('外观与布局'));
       await _tap(t, find.text('分别调整布局'));
       for (final label in ['首页平台', '标签导航', '视频卡片']) {
         await t.ensureVisible(find.text(label));
@@ -559,6 +563,140 @@ void main() {
   );
 
   testWidgets(
+    'settings start compact and reveal one group without resetting preferences',
+    (t) async {
+      final (settings, layout) = await _start(t);
+      await _tap(t, find.byTooltip('设置'));
+      for (final title in ['外观与布局', '平台', '播放', '隐私']) {
+        expect(find.text(title).hitTestable(), findsOneWidget);
+      }
+      for (final control in ['搜索样式', '管理平台', '画质', '清除痕迹并退出', '收起']) {
+        expect(find.text(control), findsNothing);
+      }
+      final panel = find.byType(BottomSheet);
+      final compactHeight = t.getSize(panel).height;
+      expect(compactHeight, lessThan(600));
+      await _tap(t, find.text('外观与布局'));
+      expect(t.getSize(panel).height, greaterThan(compactHeight));
+      await _tap(t, find.text('浅色'));
+      await _tap(t, find.text('分组列表'));
+      expect(find.text('浅色 · 分组列表'), findsOneWidget);
+      await _tap(t, find.text('平台'));
+      expect(find.text('搜索样式'), findsNothing);
+      expect(find.text('管理平台'), findsOneWidget);
+      final originalMirror = settings.manualMirrorEnabled;
+      await _tap(t, find.text('长按卡片更换域名'));
+      expect(settings.manualMirrorEnabled, !originalMirror);
+      expect(find.text('添加网站'), findsOneWidget);
+      final initialCount = layout.enabledVideoSites.length;
+      await layout.addCustomUrl('https://fixture.test');
+      await t.pumpAndSettle();
+      expect(find.textContaining('${initialCount + 1} 个点播'), findsOneWidget);
+      await _tap(t, find.byTooltip('删除'));
+      await _tap(t, find.text('取消'));
+      await _tap(t, find.text('一键恢复频道'));
+      await _tap(t, find.text('取消'));
+      expect(layout.customSites, hasLength(1));
+      await _tap(t, find.text('播放'));
+      expect(find.text('管理平台'), findsNothing);
+      expect(find.text('画质'), findsOneWidget);
+      final originalRotate = settings.autoRotate;
+      await _tap(t, find.text('自动横屏'));
+      expect(settings.autoRotate, !originalRotate);
+      expect(find.text('卡顿自动降画质'), findsOneWidget);
+      expect(find.text('激进预加载（实验）'), findsOneWidget);
+      await _tap(t, find.text('收起'));
+      expect(t.getSize(panel).height, closeTo(compactHeight, 1));
+      expect(find.text('画质'), findsNothing);
+      await _tap(t, find.text('隐私'));
+      await _tap(t, find.text('清除痕迹并退出'));
+      expect(find.text('清除痕迹？'), findsOneWidget);
+      await _tap(t, find.text('取消'));
+      await _tap(t, find.text('完成'));
+      await _tap(t, find.byTooltip('设置'));
+      expect(find.text('清除痕迹并退出'), findsNothing);
+      expect(find.text('收起'), findsNothing);
+      expect(find.text('浅色 · 分组列表'), findsOneWidget);
+      await _tap(t, find.text('外观与布局'));
+      expect(find.text('搜索样式'), findsOneWidget);
+      await _tap(t, find.text('外观与布局'));
+      expect(find.text('搜索样式'), findsNothing);
+      final restored = AppSettings();
+      await restored.load();
+      expect(restored.appearance.preset, LayoutPreset.grouped);
+      expect(restored.appearance.tone, AppTone.light);
+      expect(restored.manualMirrorEnabled, !originalMirror);
+      expect(restored.autoRotate, !originalRotate);
+      await _stop(t);
+    },
+  );
+
+  testWidgets(
+    'iOS domain and player button settings stay available in collapsed groups',
+    (t) async {
+      final (settings, _) = await _start(t);
+      await _tap(t, find.byTooltip('设置'));
+      await _tap(t, find.text('平台'));
+      await _tap(t, find.text('黄果短剧域名'));
+      expect(find.text('域名'), findsOneWidget);
+      await _tap(t, find.text('取消'));
+      await _tap(t, find.text('播放'));
+      await _tap(t, find.text('按钮显示'));
+      for (final label in ['站点页返回按钮', '搜索页返回按钮', '全屏按钮', '声音按钮', '快进 45 秒按钮']) {
+        expect(find.text(label), findsOneWidget);
+      }
+      final before = settings.showFastForwardButton;
+      await _tap(t, find.text('快进 45 秒按钮'));
+      await _tap(t, find.text('收起'));
+      expect(settings.showFastForwardButton, !before);
+      expect(find.text('按钮显示'), findsNothing);
+      await _stop(t);
+    },
+    variant: const TargetPlatformVariant({TargetPlatform.iOS}),
+  );
+
+  testWidgets(
+    'closing playback dismisses numeric input and keeps saved skip rules',
+    (t) async {
+      final (settings, _) = await _start(
+        t,
+        size: const Size(320, 568),
+        scale: 1.6,
+      );
+      await _tap(t, find.byTooltip('设置'));
+      await _tap(t, find.text('播放'));
+      await _tap(t, find.text('跳过片头'));
+      final fields = find.descendant(
+        of: find.byType(BottomSheet),
+        matching: find.byType(TextField),
+      );
+      await t.ensureVisible(fields.at(3));
+      await t.pumpAndSettle();
+      await t.enterText(fields.at(3), '18');
+      t.view.viewInsets = const FakeViewPadding(bottom: 260);
+      await t.pumpAndSettle();
+      expect(settings.skipIntroTiers[1].$2, 18);
+      await _tap(t, find.text('收起'));
+      expect(fields, findsNothing);
+      expect(t.testTextInput.isVisible, isFalse);
+      t.view.viewInsets = const FakeViewPadding();
+      t.view.physicalSize = const Size(568, 320);
+      await t.pumpAndSettle();
+      await _tap(t, find.text('播放'));
+      await _tap(t, find.text('跳过片头'));
+      expect(t.widget<TextField>(fields.at(3)).controller!.text, '18');
+      await _tap(t, find.text('收起'));
+      await _tap(t, find.text('隐私'));
+      expect(find.text('清除痕迹并退出').hitTestable(), findsOneWidget);
+      await _stop(t);
+    },
+    variant: const TargetPlatformVariant({
+      TargetPlatform.android,
+      TargetPlatform.iOS,
+    }),
+  );
+
+  testWidgets(
     'player settings put playback first and keep expanding separate from enabling skip',
     (t) async {
       final (s, _) = await _start(t);
@@ -570,9 +708,11 @@ void main() {
       );
       await t.pumpAndSettle();
       expect(
-        t.getTopLeft(find.text('画质')).dy,
+        t.getTopLeft(find.text('播放')).dy,
         lessThan(t.getTopLeft(find.text('外观与布局')).dy),
       );
+      expect(find.text('画质'), findsNothing);
+      await _tap(t, find.text('播放'));
       await _tap(t, find.text('画质'));
       await _tap(t, find.text('720p'));
       expect(s.qualityCap, 720);

@@ -11,7 +11,7 @@ class _AppearanceControls extends StatelessWidget {
     final value = settings.appearance;
     final colors = Theme.of(context).colorScheme;
     final preset = value.preset;
-    return _GroupCard(
+    return _SettingsRows(
       children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(10, 14, 10, 12),

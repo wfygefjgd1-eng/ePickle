@@ -4,6 +4,7 @@ import 'package:flutter/cupertino.dart'
     show CupertinoSlidingSegmentedControl, CupertinoSwitch;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderAbstractViewport;
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:provider/provider.dart';
 
@@ -35,100 +36,162 @@ Future<void> showPlayerSettingsSheet(
     isScrollControlled: true,
     useSafeArea: true,
     backgroundColor: Colors.transparent,
-    builder: (sheet) => Padding(
-      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(sheet).bottom),
-      child: FractionallySizedBox(
-        heightFactor: .96,
-        child: Material(
-          color: Theme.of(sheet).scaffoldBackgroundColor,
-          borderRadius: const BorderRadius.vertical(top: Radius.circular(26)),
-          clipBehavior: Clip.antiAlias,
-          child: Column(
-            children: [
-              const SizedBox(height: 8),
-              Container(
-                width: 36,
-                height: 5,
-                decoration: BoxDecoration(
-                  color: Theme.of(
-                    sheet,
-                  ).colorScheme.outline.withValues(alpha: .36),
-                  borderRadius: BorderRadius.circular(6),
-                ),
-              ),
-              SizedBox(
-                height: 48,
-                child: Stack(
-                  alignment: Alignment.center,
-                  children: [
-                    const Text(
-                      '设置',
-                      style: TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.w600,
-                      ),
+    builder: (_) => _SettingsSheet(
+      options: options,
+      onQualityChanged: onQualityChanged,
+      inPlayer: onQualityChanged != null || qualityHeights != null,
+    ),
+  );
+}
+
+enum _Section {
+  appearance('外观与布局', Icons.palette_rounded, Color(0xFF7256D8)),
+  platforms('平台', Icons.grid_view_rounded, Color(0xFF0076E9)),
+  playback('播放', Icons.play_arrow_rounded, Color(0xFFEC455F)),
+  privacy('隐私', Icons.lock_rounded, Color(0xFF148778));
+
+  const _Section(this.title, this.icon, this.tint);
+
+  final String title;
+  final IconData icon;
+  final Color tint;
+}
+
+class _SettingsSheet extends StatefulWidget {
+  const _SettingsSheet({
+    required this.options,
+    required this.onQualityChanged,
+    required this.inPlayer,
+  });
+
+  final List<int> options;
+  final VoidCallback? onQualityChanged;
+  final bool inPlayer;
+
+  @override
+  State<_SettingsSheet> createState() => _SettingsSheetState();
+}
+
+class _SettingsSheetState extends State<_SettingsSheet> {
+  // Expansion belongs to this visit only. Preferences stay in their own stores.
+  final _controllers = {
+    for (final section in _Section.values) section: ExpansibleController(),
+  };
+  _Section? _open;
+
+  @override
+  void dispose() {
+    for (final controller in _controllers.values) {
+      controller.dispose();
+    }
+    super.dispose();
+  }
+
+  void _onExpansion(_Section section, bool expanded) {
+    FocusScope.of(context).unfocus();
+    if (expanded) {
+      final previous = _open;
+      setState(() => _open = section);
+      if (previous != section) _controllers[previous]?.collapse();
+    } else if (_open == section) {
+      setState(() => _open = null);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final settings = context.watch<AppSettings>();
+    final layout = context.watch<LayoutSettings>();
+    final appearance = settings.appearance;
+    final quality = settings.qualityCap == 0
+        ? '自动画质'
+        : '${settings.qualityCap}p';
+    final summaries = {
+      _Section.appearance:
+          '${appearance.tone.label} · ${appearance.preset?.label ?? '自定义布局'}',
+      _Section.platforms:
+          '${layout.enabledVideoSites.length} 个点播 · ${layout.enabledLiveSites.length} 个直播',
+      _Section.playback: '$quality · ${settings.skipIntro ? '跳过片头' : '保留片头'}',
+      _Section.privacy: '观看记录与缓存',
+    };
+    final sections = [
+      if (widget.inPlayer) _Section.playback,
+      _Section.appearance,
+      _Section.platforms,
+      if (!widget.inPlayer) _Section.playback,
+      _Section.privacy,
+    ];
+    Widget controls(_Section section) => switch (section) {
+      _Section.appearance => _AppearanceControls(settings),
+      _Section.platforms => _platformControls(context, layout, settings),
+      _Section.playback => _playbackControls(
+        context,
+        settings,
+        widget.options,
+        widget.onQualityChanged,
+      ),
+      _Section.privacy => _privacyControls(context),
+    };
+    final content = SingleChildScrollView(
+      padding: EdgeInsets.fromLTRB(
+        16,
+        6,
+        16,
+        16 + MediaQuery.paddingOf(context).bottom,
+      ),
+      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (final section in sections)
+            _SettingsCard(
+              key: ValueKey(section),
+              section: section,
+              summary: summaries[section]!,
+              controller: _controllers[section]!,
+              onExpansionChanged: (value) => _onExpansion(section, value),
+              builder: (_) => controls(section),
+            ),
+          const SizedBox(height: 6),
+          const _AppVersionLabel(),
+        ],
+      ),
+    );
+    final insets = MediaQuery.viewInsetsOf(context);
+    return Padding(
+      padding: EdgeInsets.only(bottom: insets.bottom),
+      child: LayoutBuilder(
+        builder: (context, bounds) => ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: bounds.maxHeight * .96),
+          child: Material(
+            color: Theme.of(context).scaffoldBackgroundColor,
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(26)),
+            clipBehavior: Clip.antiAlias,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (bounds.maxHeight > 120)
+                  Container(
+                    margin: const EdgeInsets.only(top: 8),
+                    width: 36,
+                    height: 5,
+                    decoration: BoxDecoration(
+                      color: Theme.of(
+                        context,
+                      ).colorScheme.outline.withValues(alpha: .36),
+                      borderRadius: BorderRadius.circular(6),
                     ),
-                    Align(
-                      alignment: Alignment.centerRight,
-                      child: Padding(
-                        padding: const EdgeInsets.only(right: 8),
-                        child: TextButton(
-                          onPressed: () => Navigator.pop(sheet),
-                          child: const Text(
-                            '完成',
-                            style: TextStyle(fontSize: 16),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              Expanded(
-                child: Consumer2<AppSettings, LayoutSettings>(
-                  builder: (ctx, settings, layout, _) {
-                    final inPlayer =
-                        onQualityChanged != null || qualityHeights != null;
-                    final playback = [
-                      const _SectionLabel('播放'),
-                      _playbackControls(
-                        ctx,
-                        settings,
-                        options,
-                        onQualityChanged,
-                      ),
-                    ];
-                    return ListView(
-                      padding: EdgeInsets.fromLTRB(
-                        4,
-                        0,
-                        4,
-                        20 + MediaQuery.paddingOf(ctx).bottom,
-                      ),
-                      keyboardDismissBehavior:
-                          ScrollViewKeyboardDismissBehavior.onDrag,
-                      children: [
-                        if (inPlayer) ...playback,
-                        const _SectionLabel('外观与布局'),
-                        _AppearanceControls(settings),
-                        const _SectionLabel('平台'),
-                        _platformControls(sheet, layout, settings),
-                        if (!inPlayer) ...playback,
-                        const _SectionLabel('隐私'),
-                        _privacyControls(sheet),
-                        const SizedBox(height: 18),
-                        const Center(child: _AppVersionLabel()),
-                      ],
-                    );
-                  },
-                ),
-              ),
-            ],
+                  ),
+                if (bounds.maxHeight >= 52)
+                  _SettingsHeader(onCollapse: _controllers[_open]?.collapse),
+                Flexible(child: content),
+              ],
+            ),
           ),
         ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 Widget _platformControls(
@@ -138,7 +201,7 @@ Widget _platformControls(
 ) {
   final colors = Theme.of(sheet).colorScheme;
   final isIOS = defaultTargetPlatform == TargetPlatform.iOS;
-  return _GroupCard(
+  return _SettingsRows(
     children: [
       ListTile(
         leading: Icon(Icons.tune_rounded, color: colors.primary),
@@ -235,7 +298,7 @@ Widget _playbackControls(
 ) {
   final colors = Theme.of(context).colorScheme;
   final isIOS = defaultTargetPlatform == TargetPlatform.iOS;
-  return _GroupCard(
+  return _SettingsRows(
     children: [
       _GroupExpansion(
         title: '画质',
@@ -311,7 +374,7 @@ Widget _playbackControls(
 
 Widget _privacyControls(BuildContext sheet) {
   final colors = Theme.of(sheet).colorScheme;
-  return _GroupCard(
+  return _SettingsRows(
     children: [
       ListTile(
         title: Text('清除痕迹并退出', style: TextStyle(color: colors.error)),

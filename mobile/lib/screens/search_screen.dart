@@ -823,7 +823,9 @@ class _SearchScreenState extends State<SearchScreen> {
     final parser = site.parserId ?? site.id;
     final drama = parser == 'huangguo';
     return VideoResults(
-      key: PageStorageKey('search_videos_${site.id}'),
+      key: PageStorageKey(
+        preview ? 'search_carousel_${site.id}' : 'search_videos_${site.id}',
+      ),
       items: items,
       preview: preview,
       portrait: drama,

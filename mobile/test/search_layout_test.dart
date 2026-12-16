@@ -126,6 +126,27 @@ ScrollableState _list(WidgetTester t) => t.state<ScrollableState>(
   ),
 );
 
+Finder _strip(String site) => find.descendant(
+  of: _key('search_section_$site'),
+  matching: find.byType(PageView),
+);
+
+Future<void> _swipe(
+  WidgetTester t,
+  String site, {
+  bool previous = false,
+}) async {
+  final view = _strip(site);
+  final fraction = t.widget<PageView>(view).controller!.viewportFraction;
+  final stride = t.getSize(view).width * fraction;
+  await t.timedDrag(
+    view,
+    Offset((previous ? .8 : -.8) * stride, 0),
+    const Duration(milliseconds: 350),
+  );
+  await t.pumpAndSettle();
+}
+
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
@@ -187,6 +208,190 @@ void main() {
       expect(t.widget<TextField>(_input).focusNode!.hasFocus, isFalse);
       await t.pumpWidget(const SizedBox.shrink());
       await t.pump(const Duration(seconds: 2));
+    },
+  );
+
+  testWidgets(
+    'overview swipes one card at a time and opens the last result in the full feed',
+    (t) async {
+      final api = _Search();
+      final routes = _Routes();
+      api.response = (r) async => _items(r.$1, r.$2, count: 5);
+      await _start(t, api, routes: routes);
+      await t.pumpAndSettle();
+      expect(find.text('5 条'), findsNWidgets(2));
+      expect(find.text('s0 coast 2').hitTestable(), findsNothing);
+      for (final first in [1, 2, 3]) {
+        await _swipe(t, 's0');
+        expect(find.text('s0 coast $first').hitTestable(), findsOneWidget);
+        expect(
+          find.text('s0 coast ${first + 1}').hitTestable(),
+          findsOneWidget,
+        );
+        expect(find.text('s1 coast 0').hitTestable(), findsOneWidget);
+      }
+      await _swipe(t, 's0');
+      expect(find.text('s0 coast 4').hitTestable(), findsOneWidget);
+      await _swipe(t, 's0', previous: true);
+      expect(find.text('s0 coast 2').hitTestable(), findsOneWidget);
+      await _swipe(t, 's0');
+      expect(api.requests.length, 2);
+      await t.tap(find.text('s0 coast 4'));
+      final player =
+          routes.last.builder(t.element(find.byType(SearchScreen)))
+              as SearchFeedScreen;
+      expect(player.site?.id, 's0');
+      expect(player.items.length, 5);
+      expect(player.initialIndex, 4);
+      expect(player.items[4].title, 's0 coast 4');
+      await t.pumpWidget(const SizedBox.shrink());
+    },
+    variant: const TargetPlatformVariant({
+      TargetPlatform.android,
+      TargetPlatform.iOS,
+    }),
+  );
+
+  for (final layout in [VideoLayout.list, VideoLayout.original]) {
+    testWidgets('$layout swipes paired rows including an odd last video', (
+      t,
+    ) async {
+      final api = _Search();
+      api.response = (r) async =>
+          _items(r.$1, r.$2, count: r.$1 == 's0' ? 5 : 1);
+      final settings = AppSettings();
+      await settings.setAppearance(
+        settings.appearance.copyWith(videos: layout),
+      );
+      await _start(t, api, settings: settings);
+      await t.pumpAndSettle();
+      expect(find.text('s0 coast 0').hitTestable(), findsOneWidget);
+      expect(find.text('s0 coast 1').hitTestable(), findsOneWidget);
+      final other = t.getTopLeft(_key('search_group_s1'));
+      await _swipe(t, 's0');
+      expect(find.text('s0 coast 2').hitTestable(), findsOneWidget);
+      expect(find.text('s0 coast 3').hitTestable(), findsOneWidget);
+      await _swipe(t, 's0');
+      expect(find.text('s0 coast 4').hitTestable(), findsOneWidget);
+      expect(find.text('s0 coast 5'), findsNothing);
+      expect(t.getTopLeft(_key('search_group_s1')), other);
+      expect(find.text('s1 coast 0'), findsOneWidget);
+      expect(api.requests.length, 2);
+    });
+  }
+
+  testWidgets(
+    'a short group stays still until more results load in the full list',
+    (t) async {
+      final api = _Search();
+      api.response = (r) async => r.$3 == 1
+          ? _items(r.$1, r.$2, count: 2)
+          : _items(r.$1, 'more', count: 3);
+      await _start(t, api);
+      await t.pumpAndSettle();
+      await _swipe(t, 's0');
+      expect(find.text('s0 coast 0').hitTestable(), findsOneWidget);
+      expect(find.text('2 条'), findsNWidgets(2));
+      expect(find.byType(RawScrollbar), findsNothing);
+      await _tap(t, _key('search_group_s0'));
+      await _tap(t, find.text('加载更多'));
+      await _tap(t, _key('search_filter_all'));
+      expect(find.text('5 条'), findsOneWidget);
+      expect(find.text('2 条'), findsOneWidget);
+      expect(find.byType(RawScrollbar), findsOneWidget);
+      for (var i = 0; i < 3; i++) {
+        await _swipe(t, 's0');
+      }
+      expect(find.text('s0 more 2').hitTestable(), findsOneWidget);
+      expect(api.requests, [
+        ('s0', 'coast', 1),
+        ('s1', 'coast', 1),
+        ('s0', 'coast', 2),
+      ]);
+    },
+  );
+
+  testWidgets(
+    'rotating a partially scrolled grid keeps the first visible video',
+    (t) async {
+      final api = _Search();
+      await _start(t, api);
+      await t.pumpAndSettle();
+      await _swipe(t, 's0');
+      await _swipe(t, 's0');
+      t.view.physicalSize = const Size(852, 393);
+      t.view.padding = const FakeViewPadding(left: 44, right: 44, bottom: 21);
+      await t.pumpAndSettle();
+      expect(
+        t.widget<PageView>(_strip('s0')).controller!.viewportFraction,
+        .25,
+      );
+      expect(find.text('s0 coast 2').hitTestable(), findsOneWidget);
+      expect(find.text('s0 coast 5').hitTestable(), findsOneWidget);
+      await _swipe(t, 's0');
+      t.view.physicalSize = const Size(393, 852);
+      t.view.padding = const FakeViewPadding(top: 47, bottom: 34);
+      await t.pumpAndSettle();
+      expect(find.text('s0 coast 3').hitTestable(), findsOneWidget);
+      expect(find.text('s0 coast 4').hitTestable(), findsOneWidget);
+      expect(find.text('s1 coast 0').hitTestable(), findsOneWidget);
+      expect(api.requests.length, 2);
+    },
+  );
+
+  testWidgets(
+    'horizontal positions survive vertical recycling and separate platform lists',
+    (t) async {
+      final api = _Search();
+      api.response = (r) async => _items(r.$1, r.$2, count: 200);
+      await _start(t, api, sites: 12);
+      await t.pumpAndSettle();
+      expect(find.byType(VideoCard).evaluate().length, lessThan(25));
+      await _swipe(t, 's0');
+      await _swipe(t, 's0');
+      await _swipe(t, 's1');
+      expect(find.text('s0 coast 3').hitTestable(), findsOneWidget);
+      expect(find.text('s1 coast 2').hitTestable(), findsOneWidget);
+      await t.drag(_strip('s1'), const Offset(0, -260));
+      await t.pumpAndSettle();
+      final overview = t
+          .state<ScrollableState>(
+            find
+                .descendant(
+                  of: find.byKey(const PageStorageKey('search_overview')),
+                  matching: find.byType(Scrollable),
+                )
+                .first,
+          )
+          .position;
+      expect(overview.pixels, greaterThan(100));
+      overview.jumpTo(overview.maxScrollExtent);
+      await t.pumpAndSettle();
+      expect(_strip('s0'), findsNothing);
+      overview.jumpTo(0);
+      await t.pumpAndSettle();
+      expect(find.text('s0 coast 3').hitTestable(), findsOneWidget);
+      expect(find.text('s1 coast 2').hitTestable(), findsOneWidget);
+      await _tap(t, _key('search_group_s0'));
+      expect(_list(t).position.pixels, 0);
+      _list(t).position.jumpTo(640);
+      await t.pumpAndSettle();
+      await _tap(t, _key('search_filter_all'));
+      expect(find.text('s0 coast 3').hitTestable(), findsOneWidget);
+      await _tap(t, _key('search_group_s0'));
+      expect(_list(t).position.pixels, closeTo(640, 1));
+      await _tap(t, _key('search_filter_all'));
+      final controller = t.widget<PageView>(_strip('s0')).controller!;
+      controller.jumpToPage(198);
+      await t.pumpAndSettle();
+      expect(find.text('s0 coast 199').hitTestable(), findsOneWidget);
+      expect(find.byType(VideoCard).evaluate().length, lessThan(25));
+      expect(api.requests.length, 12);
+      await t.enterText(_input, 'river');
+      await _tap(t, _key('submit_search'));
+      expect(find.text('s0 river 0').hitTestable(), findsOneWidget);
+      expect(find.text('s1 river 0').hitTestable(), findsOneWidget);
+      expect(api.requests.length, 24);
     },
   );
 

@@ -57,6 +57,8 @@ void main() {
     );
     await tester.tap(find.byIcon(Icons.settings_outlined));
     await tester.pumpAndSettle();
+    await tester.tap(find.text('外观与布局'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('经典橙'));
     await tester.pumpAndSettle();
     expect(tester.widget<MaterialApp>(app).themeMode, ThemeMode.dark);

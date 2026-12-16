@@ -260,7 +260,7 @@ class VideoResults extends StatefulWidget {
   final ValueChanged<int> onOpen;
   final Widget footer;
 
-  /// One grid row or two list rows inside a scrolling group of search hits.
+  /// A horizontally paged group inside the search overview.
   final bool preview;
   final ScrollController? controller;
   final bool live;
@@ -340,25 +340,15 @@ class _VideoResultsState extends State<VideoResults> {
           height = math.max(coverHeight, textHeight) + (old ? 10 : 28);
         }
         if (widget.preview) {
-          // The outer platform list owns scrolling, paging and lazy loading.
-          // Use exactly the same card geometry as the full result list.
-          final count = math.min(widget.items.length, grid ? columns : 2);
-          return Padding(
-            padding: EdgeInsets.symmetric(horizontal: grid ? 12 : 0),
-            child: Flex(
-              direction: grid ? Axis.horizontal : Axis.vertical,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                for (var i = 0; i < count; i++) ...[
-                  if (grid && i > 0) const SizedBox(width: gap),
-                  SizedBox(
-                    width: grid ? tileWidth : size.maxWidth,
-                    height: height,
-                    child: card(context, i),
-                  ),
-                ],
-              ],
-            ),
+          return _SearchCarousel(
+            // Recreate the controller when rotation changes its page fraction.
+            key: ValueKey((grid, columns)),
+            columns: columns,
+            gap: grid ? gap : 0,
+            rows: grid ? 1 : 2,
+            cardHeight: height,
+            count: widget.items.length,
+            itemBuilder: card,
           );
         }
         _rememberGeometry(columns, height + (grid ? gap : 0));
@@ -393,6 +383,120 @@ class _VideoResultsState extends State<VideoResults> {
           ],
         );
       },
+    );
+  }
+}
+
+/// A page advances one grid card or one pair of list rows. The enclosing
+/// platform's PageStorageKey keeps its position when it scrolls off screen.
+class _SearchCarousel extends StatefulWidget {
+  const _SearchCarousel({
+    super.key,
+    required this.columns,
+    required this.gap,
+    required this.rows,
+    required this.cardHeight,
+    required this.count,
+    required this.itemBuilder,
+  });
+
+  final int columns;
+  final double gap;
+  final int rows;
+  final double cardHeight;
+  final int count;
+  final IndexedWidgetBuilder itemBuilder;
+
+  @override
+  State<_SearchCarousel> createState() => _SearchCarouselState();
+}
+
+class _SearchCarouselState extends State<_SearchCarousel> {
+  late final _controller = PageController(viewportFraction: 1 / widget.columns);
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  Widget _page(BuildContext context, int page) {
+    final start = page * widget.rows;
+    final end = math.min(start + widget.rows, widget.count);
+    return Padding(
+      padding: EdgeInsets.symmetric(horizontal: widget.gap / 2),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (var i = start; i < end; i++)
+            SizedBox(
+              height: widget.cardHeight,
+              child: widget.itemBuilder(context, i),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _withProgress(BuildContext context, double width, Widget view) {
+    const trackWidth = 46.0;
+    const radius = Radius.circular(2);
+    final colors = Theme.of(context).colorScheme;
+    return Stack(
+      alignment: Alignment.bottomCenter,
+      children: [
+        Container(
+          width: trackWidth,
+          height: 3,
+          decoration: BoxDecoration(
+            color: colors.outlineVariant,
+            borderRadius: const BorderRadius.all(radius),
+          ),
+        ),
+        RawScrollbar(
+          controller: _controller,
+          interactive: false,
+          thumbVisibility: true,
+          thumbColor: colors.primary.withValues(alpha: .7),
+          thickness: 3,
+          radius: radius,
+          minThumbLength: 12,
+          mainAxisMargin: math.max(0, (width - trackWidth) / 2),
+          // The overview already accounts for the device's safe area.
+          padding: EdgeInsets.zero,
+          child: Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: view,
+          ),
+        ),
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (widget.count == 0) return const SizedBox.shrink();
+    final pages = (widget.count / widget.rows).ceil();
+    final canScroll = pages > widget.columns;
+    final view = SizedBox(
+      height: widget.cardHeight * math.min(widget.rows, widget.count),
+      child: PageView.builder(
+        key: PageStorageKey('preview_rows_${widget.rows}'),
+        controller: _controller,
+        padEnds: false,
+        physics: canScroll ? null : const NeverScrollableScrollPhysics(),
+        itemCount: pages,
+        itemBuilder: _page,
+      ),
+    );
+    return Padding(
+      padding: EdgeInsets.symmetric(horizontal: widget.gap / 2),
+      child: canScroll
+          ? LayoutBuilder(
+              builder: (context, bounds) =>
+                  _withProgress(context, bounds.maxWidth, view),
+            )
+          : view,
     );
   }
 }

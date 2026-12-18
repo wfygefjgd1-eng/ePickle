@@ -101,12 +101,19 @@ class _SearchFeedScreenState extends State<SearchFeedScreen>
       };
 
   void _recordPlaying() {
-    if (!_canRun || _index < 0 || _index >= _items.length) return;
+    if (!_canRun ||
+        widget.site?.kind == SiteKind.live ||
+        _index < 0 ||
+        _index >= _items.length) {
+      return;
+    }
     final item = _items[_index];
     _watchSession.started(
       item,
       siteId: _siteId,
-      title: _detailCache[_index]?.title,
+      title: SavedVideo.hasChinese(_titleText)
+          ? _titleText
+          : _detailCache[_index]?.title,
     );
   }
 
@@ -1489,7 +1496,7 @@ class _SearchFeedScreenState extends State<SearchFeedScreen>
     // 翻译是一次网络往返，期间用户可能已滑到下一条：seq 已变或标题栏已
     // 换成别的标题时，不能把旧标题的译文盖上去。
     final seq = _seq;
-    if (RegExp(r'[\u4e00-\u9fff]').hasMatch(title)) {
+    if (!Translator.needsTranslation(title)) {
       if (mounted && seq == _seq) setState(() => _titleText = title);
       return;
     }
@@ -1497,8 +1504,16 @@ class _SearchFeedScreenState extends State<SearchFeedScreen>
       final zh = await context.read<Translator>().enToZh(title);
       if (!mounted || zh.isEmpty || seq != _seq) return;
       final i = _index;
-      if (i >= 0 && i < _items.length && _items[i].title == title) {
-        _items[i] = _items[i].copyWith(title: zh);
+      if (i >= 0 && i < _items.length) {
+        final item = _items[i];
+        if (item.title == title) _items[i] = item.copyWith(title: zh);
+        unawaited(
+          context.read<WatchHistory>().translateTitle(
+            SavedVideo.keyFor(item, _siteId),
+            title,
+            zh,
+          ),
+        );
       }
       if (mounted && _titleText == title) setState(() => _titleText = zh);
     } catch (_) {}
@@ -2516,9 +2531,7 @@ class _SearchFeedScreenState extends State<SearchFeedScreen>
                       ),
                     ),
                   ),
-                if (widget.site?.kind != SiteKind.live &&
-                    (!immersive || _showExitButton) &&
-                    _items.isNotEmpty)
+                if ((!immersive || _showExitButton) && _items.isNotEmpty)
                   VideoLikeButton(
                     item: _items[_index],
                     siteId: _siteId,
@@ -2822,6 +2835,7 @@ class _SearchFeedScreenState extends State<SearchFeedScreen>
     }
     showPlayerSettingsSheet(
       context,
+      player: this,
       qualityHeights: heights.isEmpty ? null : heights,
       onFastForward: _fastForward,
       onQualityChanged: () {

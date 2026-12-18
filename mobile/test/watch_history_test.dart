@@ -210,8 +210,12 @@ void main() {
           '${dir.path}/liked_videos_v1.json',
         ).writeAsString('not JSON');
         await history.load();
-        expect(history.items.map((v) => v.siteId), ['xvideos', 'stripchat']);
+        expect(history.items.map((v) => v.siteId), ['xvideos']);
         expect(history.items.first.time, isNull);
+        expect(
+          await File('${dir.path}/watch_history_v1.json').readAsString(),
+          isNot(contains('stripchat')),
+        );
         expect(history.likes, isEmpty);
         await history.record(
           const VideoItem(
@@ -220,9 +224,71 @@ void main() {
           ),
           siteId: 'xvideos',
         );
-        expect(history.items, hasLength(2));
+        expect(history.items, hasLength(1));
         expect(history.items.first.title, '重新观看');
         expect(history.items.first.time, now);
+      },
+    );
+
+    test(
+      'live rooms have stable likes but never leave history, even for custom mirrors',
+      () async {
+        const room = VideoItem(
+          url: 'https://one.test/RadioRoom/',
+          title: 'RadioRoom',
+        );
+        const site = 'custom_chaturbate_1';
+        final other = room.copyWith(url: 'https://two.test/radioroom?ref=home');
+        final session = WatchSession(history);
+        await history.record(video, siteId: 'xnxx');
+        final stamp = now;
+        now = now.add(const Duration(hours: 1));
+        session.started(room, siteId: site);
+        session.leaving();
+        await history.record(other, siteId: 'chaturbate');
+        await history.record(room.copyWith(duration: 'LIVE'));
+        await history.toggleLike(room, siteId: site);
+        expect(history.isLiked(other, siteId: site), isTrue);
+        expect(history.isLiked(other, siteId: 'stripchat'), isFalse);
+        final restored = open();
+        await restored.load();
+        expect(restored.items.single.time!.toLocal(), stamp);
+        expect(restored.likes.single.isLive, isTrue);
+        expect(restored.likes.single.item.duration, 'LIVE');
+        await restored.toggleLike(other, siteId: site);
+        expect(restored.likes, isEmpty);
+      },
+    );
+
+    test(
+      'a delayed translation never changes order, resurrects a like or replaces a newer title',
+      () async {
+        final original = video.copyWith(title: 'Coast');
+        await history.record(original);
+        await history.toggleLike(original);
+        final key = history.items.first.key;
+        final watched = now;
+        now = now.add(const Duration(hours: 2));
+        await history.record(video.copyWith(url: 'https://demo.example/other'));
+        await history.translateTitle(key, 'Coast', '海岸');
+        expect(history.items.last.time, watched);
+        expect(history.items.last.title, '海岸');
+        expect(history.likes.single.time, watched);
+        final next = open();
+        await next.load();
+        expect(next.likes.single.title, '海岸');
+        await next.record(original);
+        expect(next.items.first.title, '海岸');
+        await next.toggleLike(original);
+        await next.translateTitle(key, 'Coast', '迟到的翻译');
+        expect(next.likes, isEmpty);
+        expect(next.items.first.title, '海岸');
+        final session = WatchSession(next);
+        session.started(video, title: 'English detail');
+        expect(next.items.first.title, video.title);
+        await next.clear();
+        await next.translateTitle(key, 'Coast', '海岸');
+        expect(next.items, isEmpty);
       },
     );
 

@@ -9,6 +9,7 @@ import '../utils/http_client.dart';
 import '../utils/http_headers.dart';
 import 'mirror_ranker.dart';
 import 'scrape_exception.dart';
+import 'search_match.dart';
 import 'source_catalog.dart';
 
 /// XVideos list + detail (for feed kind "X").
@@ -272,7 +273,7 @@ class XvideosApi {
     if (raw.isEmpty) return [];
     // Prefer + for spaces (site search form); also try %20.
     final qPlus = Uri.encodeQueryComponent(raw).replaceAll('%20', '+');
-    final qPct = Uri.encodeQueryComponent(raw);
+    final qPct = Uri.encodeComponent(raw);
     final p = (page - 1).clamp(0, 999);
     // Only ?k= forms work; /search/<kw> currently 404s.
     // Faster mirrors first (persistent ranking; the catalog always supplies
@@ -312,12 +313,16 @@ class XvideosApi {
     for (final url in uniqueUrls) {
       try {
         final html = await _getHtml(url);
+        if (html.contains('No video match with this search') ||
+            html.contains('(No result)')) {
+          return [];
+        }
         final list = _parseList(
           html,
           <String>{},
           base: _originOf(url),
         );
-        if (list.isNotEmpty) return list;
+        if (list.isNotEmpty) return SearchMatch(raw).order(list, literalOnly: true);
         // Empty parse on a valid search page → try next shape/mirror.
       } catch (e) {
         if (e is DioException && CancelToken.isCancel(e)) rethrow;

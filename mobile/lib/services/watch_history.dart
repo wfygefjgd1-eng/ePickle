@@ -12,14 +12,39 @@ import 'source_catalog.dart';
 /// A title and a stable page reference. Never persist stream URLs, headers,
 /// thumbnails or a copy of the player's detail response.
 class SavedVideo {
-  SavedVideo(VideoItem video, {String? siteId, this.time})
-    : siteId = siteId ?? _legacySite(video.url)?.id,
-      item = VideoItem(
+  factory SavedVideo(VideoItem video, {String? siteId, DateTime? time}) {
+    final site = siteId ?? _legacySite(video.url)?.id;
+    final live = isLiveItem(video, site);
+    return SavedVideo._(
+      VideoItem(
         url: video.url.trim(),
         title: video.title.trim(),
         episode: video.episode,
         episodeTotal: video.episodeTotal,
-      );
+        duration: live ? 'LIVE' : '-',
+      ),
+      site,
+      time,
+    );
+  }
+
+  SavedVideo._(this.item, this.siteId, this.time);
+
+  bool get isLive => item.duration == 'LIVE';
+
+  static bool isLiveItem(VideoItem item, String? id) {
+    if (item.duration == 'LIVE') return true;
+    if (id == null) return _legacySite(item.url)?.kind == SiteKind.live;
+    return SourceCatalog.byId(id)?.kind == SiteKind.live ||
+        id.startsWith('custom_stripchat_') ||
+        id.startsWith('custom_chaturbate_');
+  }
+
+  static final _han = RegExp(r'[\u4e00-\u9fff]');
+  static bool hasChinese(String text) => _han.hasMatch(text);
+
+  SavedVideo withTitle(String title) =>
+      SavedVideo._(item.copyWith(title: title), siteId, time);
 
   final VideoItem item;
   final String? siteId;
@@ -48,6 +73,13 @@ class SavedVideo {
   static String keyFor(VideoItem item, String? siteId) {
     final site = siteId ?? _legacySite(item.url)?.id;
     final uri = Uri.tryParse(item.url.trim());
+    if (uri != null && isLiveItem(item, site)) {
+      // Room links can differ by mirror, case, trailing slash and query.
+      final room = uri.pathSegments.where((e) => e.isNotEmpty).lastOrNull;
+      if (room != null) {
+        return '${site ?? uri.host}\u0000live:${room.toLowerCase()}';
+      }
+    }
     // Generic sites rotate between mirrors. Within the same provider a path
     // still denotes the same video. Keep different episodes and sites apart.
     final view = item.viewkey;
@@ -73,6 +105,7 @@ class SavedVideo {
       VideoItem(
         url: url,
         title: string('title') ?? '',
+        duration: data['isLive'] == true ? 'LIVE' : '-',
         episode: data['episode'] is int ? data['episode'] : null,
         episodeTotal: data['episodeTotal'] is int ? data['episodeTotal'] : null,
       ),
@@ -87,6 +120,7 @@ class SavedVideo {
     'url': item.url,
     'title': item.title,
     if (siteId != null) 'siteId': siteId,
+    if (isLive) 'isLive': true,
     if (time != null) 'time': time!.millisecondsSinceEpoch,
     if (item.episode != null) 'episode': item.episode,
     if (item.episodeTotal != null) 'episodeTotal': item.episodeTotal,
@@ -103,6 +137,11 @@ class WatchSession {
   String? _lastPlayed;
 
   void started(VideoItem item, {String? siteId, String? title}) {
+    if (SavedVideo.isLiveItem(item, siteId)) {
+      leaving();
+      _lastPlayed = null;
+      return;
+    }
     _playing = true;
     _lastPlayed = SavedVideo.keyFor(item, siteId);
     final label = title?.trim();
@@ -113,6 +152,7 @@ class WatchSession {
         label.isNotEmpty &&
         !label.startsWith('https://') &&
         !label.startsWith('http://') &&
+        (!SavedVideo.hasChinese(item.title) || SavedVideo.hasChinese(label)) &&
         (item.episode == null || item.title.trim().isEmpty);
     unawaited(
       _history.record(
@@ -187,6 +227,12 @@ class WatchHistory extends ChangeNotifier {
         if (row is! Map) continue;
         try {
           final video = SavedVideo.fromJson(row);
+          // 2.8.81 could include live sessions. Purge them on first read
+          // without changing likes, timestamps or the order of VOD entries.
+          if (name == _historyName && video.isLive) {
+            _dirty.add(name);
+            continue;
+          }
           result.putIfAbsent(video.key, () => video);
           if (name == _historyName && result.length == maxItems) break;
         } on FormatException {
@@ -211,6 +257,7 @@ class WatchHistory extends ChangeNotifier {
       for (final video in lists[1].reversed) {
         _likes[video.key] = video;
       }
+      if (_dirty.isNotEmpty) await _persist(_historyName);
     } catch (_) {
       // Allow in-memory use if the device's private storage is unavailable.
     } finally {
@@ -222,15 +269,57 @@ class WatchHistory extends ChangeNotifier {
   Future<void> record(VideoItem item, {String? siteId, Object? owner}) async {
     if (_wiping || item.url.trim().isEmpty) return;
     final video = SavedVideo(item, siteId: siteId, time: _now());
+    if (video.isLive) return;
     if (!_ready) await load();
     if (_wiping) return;
     _owner = owner;
     final key = video.key;
+    final saved = _preferTranslated(video);
     _items.removeWhere((e) => e.key == key);
-    _items.insert(0, video);
+    _items.insert(0, saved);
     if (_items.length > maxItems) _items.removeLast();
     notifyListeners();
     await _persist(_historyName);
+  }
+
+  SavedVideo _preferTranslated(SavedVideo video) {
+    if (video.isLive || SavedVideo.hasChinese(video.item.title)) return video;
+    final like = _likes[video.key];
+    if (like != null && SavedVideo.hasChinese(like.item.title)) {
+      return video.withTitle(like.title);
+    }
+    final existing = _items.where((e) => e.key == video.key).firstOrNull;
+    return existing != null && SavedVideo.hasChinese(existing.item.title)
+        ? video.withTitle(existing.title)
+        : video;
+  }
+
+  /// Apply a translation only to matching, still-saved titles. Never recreate
+  /// removed entries, re-order likes or change playback/like timestamps.
+  Future<void> translateTitle(
+    String key,
+    String original,
+    String translated,
+  ) async {
+    final zh = translated.trim();
+    if (_wiping || !SavedVideo.hasChinese(zh) || zh == original) return;
+    if (!_ready) await load();
+    if (_wiping) return;
+    bool matches(SavedVideo video) =>
+        video.key == key &&
+        !video.isLive &&
+        video.item.title == original.trim();
+    final index = _items.indexWhere(matches);
+    final like = _likes[key];
+    final updateLike = like != null && matches(like);
+    if (index < 0 && !updateLike) return;
+    if (index >= 0) {
+      _items[index] = _items[index].withTitle(zh);
+      _dirty.add(_historyName);
+    }
+    if (updateLike) _likes[key] = like.withTitle(zh);
+    notifyListeners();
+    await _persist(updateLike ? _likesName : _historyName);
   }
 
   Future<void> _touch(Object owner) async {
@@ -255,7 +344,9 @@ class WatchHistory extends ChangeNotifier {
     if (!_ready) await load();
     if (_wiping) return;
     final video = SavedVideo(item, siteId: siteId, time: _now());
-    if (_likes.remove(video.key) == null) _likes[video.key] = video;
+    if (_likes.remove(video.key) == null) {
+      _likes[video.key] = _preferTranslated(video);
+    }
     notifyListeners();
     await _persist(_likesName);
   }

@@ -5,6 +5,7 @@ import 'package:epickle/models/video_item.dart';
 import 'package:epickle/screens/home_page.dart';
 import 'package:epickle/screens/search_feed_screen.dart';
 import 'package:epickle/screens/search_screen.dart';
+import 'package:epickle/screens/video_feed_screen.dart';
 import 'package:epickle/services/app_settings.dart';
 import 'package:epickle/services/appearance.dart';
 import 'package:epickle/services/generic_site_api.dart';
@@ -19,7 +20,10 @@ import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class _Sites extends LayoutSettings {
-  _Sites(int count)
+  @override
+  final List<SiteDef> enabledLiveSites;
+
+  _Sites(int count, [this.enabledLiveSites = const []])
     : enabledVideoSites = [
         for (var i = 0; i < count; i++)
           SiteDef(
@@ -84,6 +88,7 @@ Future<void> _start(
   WidgetTester t,
   _Search api, {
   int sites = 2,
+  List<SiteDef> live = const [],
   AppSettings? settings,
   String? query = 'coast',
   _Routes? routes,
@@ -100,7 +105,9 @@ Future<void> _start(
     MultiProvider(
       providers: [
         ChangeNotifierProvider.value(value: settings ?? AppSettings()),
-        ChangeNotifierProvider<LayoutSettings>(create: (_) => _Sites(sites)),
+        ChangeNotifierProvider<LayoutSettings>(
+          create: (_) => _Sites(sites, live),
+        ),
         Provider<GenericSiteApi>.value(value: api),
         Provider<Translator>.value(value: _Translator()),
       ],
@@ -210,6 +217,35 @@ void main() {
       await t.pump(const Duration(seconds: 2));
     },
   );
+
+  testWidgets('live results show a badge and open only the matching rooms', (
+    t,
+  ) async {
+    final api = _Search();
+    final routes = _Routes();
+    api.response = (r) async => _items(r.$1, r.$2, count: 3);
+    await _start(
+      t,
+      api,
+      sites: 1,
+      live: [SourceCatalog.stripchat],
+      routes: routes,
+    );
+    await t.pumpAndSettle();
+    expect(api.requests, [('s0', 'coast', 1), ('stripchat', 'coast', 1)]);
+    expect(find.text('直播'), findsWidgets);
+    await _swipe(t, 'stripchat');
+    await t.tap(find.text('stripchat coast 2'));
+    final feed =
+        routes.last.builder(t.element(find.byType(SearchScreen)))
+            as VideoFeedScreen;
+    expect(feed.site?.id, 'stripchat');
+    expect(feed.initialItemsOnly, isTrue);
+    expect(feed.autoStart, isTrue);
+    expect(feed.initialIndex, 2);
+    expect(feed.initialItems, hasLength(3));
+    await t.pumpWidget(const SizedBox.shrink());
+  });
 
   testWidgets(
     'overview swipes one card at a time and opens the last result in the full feed',

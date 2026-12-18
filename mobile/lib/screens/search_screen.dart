@@ -21,6 +21,7 @@ import '../widgets/search_platform_bar.dart';
 import '../widgets/site_logo.dart';
 import '../widgets/video_card.dart';
 import 'search_feed_screen.dart';
+import 'video_feed_screen.dart';
 
 /// Both search layouts share a single query, paging and playback session.
 class SearchScreen extends StatefulWidget {
@@ -51,9 +52,10 @@ class _SearchScreenState extends State<SearchScreen> {
 
   static const _maxResultsPerSrc = 200;
 
-  List<SiteDef> _sites(LayoutSettings layout) => layout.enabledVideoSites
-      .where((s) => s.ready && s.searchable)
-      .toList(growable: false);
+  List<SiteDef> _sites(LayoutSettings layout) => [
+    ...layout.enabledVideoSites,
+    ...layout.enabledLiveSites,
+  ].where((s) => s.ready && s.searchable).toList(growable: false);
 
   void _selectPlatform(String? id) {
     _unfocus();
@@ -135,20 +137,42 @@ class _SearchScreenState extends State<SearchScreen> {
       _searchOne(site, query, 1, replace: true, gen: gen);
     }
 
+    // Match the search form's language. Keep the original text for
+    // Chinese-language providers, including their custom mirrors.
+    const chinese = {
+      'mitao',
+      'huangguo',
+      'langmei',
+      'yaofafa',
+      'md91',
+      'qinav',
+      'ro85',
+      'papalah',
+      'fangsung',
+      'generic_vod',
+    };
     for (final site in sites) {
-      if (needsTranslation &&
-          site.id != 'mitao' &&
-          site.id != 'huangguo' &&
-          !site.isLangmeiParser) {
-        waiting.add(site);
-      } else {
+      final parser = site.parserId ?? site.id;
+      if (!needsTranslation || chinese.contains(parser)) {
         start(site, q);
+        continue;
+      }
+      // Live directory labels are more specific than machine translation
+      // for tags (e.g. 亚洲 → asian). Handles are supplied verbatim.
+      final tag = site.kind == SiteKind.live
+          ? site.directoryTags.where((t) => t.label == q).firstOrNull
+          : null;
+      if (tag != null) {
+        start(site, tag.id);
+      } else {
+        waiting.add(site);
       }
     }
     if (waiting.isEmpty) return;
     var translated = q;
     try {
-      final result = (await tr.zhToEn(q)).trim();
+      final result = (await tr.zhToEn(q).timeout(const Duration(seconds: 4)))
+          .trim();
       if (result.isNotEmpty) translated = result;
     } catch (_) {}
     if (!mounted || gen != _searchGen) return;
@@ -214,9 +238,12 @@ class _SearchScreenState extends State<SearchScreen> {
         _results[id] = merged;
         _page[id] = page;
         _loading[id] = false;
-        // fresh 为空只说明本页全是已见过的重复项(站点翻页常有漂移),
-        // 页码已推进,不能据此关死翻页;末页自然以空列表收尾。
-        _hasMore[id] = list.isNotEmpty && merged.length < _maxResultsPerSrc;
+        // Stripchat only exposes a single search snapshot. Stop when
+        // a provider ignores pagination instead of requesting it forever.
+        _hasMore[id] =
+            !site.isStripchat &&
+            fresh.isNotEmpty &&
+            merged.length < _maxResultsPerSrc;
       });
     } catch (e) {
       if (!mounted || gen != _searchGen) return;
@@ -259,21 +286,29 @@ class _SearchScreenState extends State<SearchScreen> {
     try {
       await Navigator.of(context).push(
         MaterialPageRoute(
-          builder: (_) => SearchFeedScreen(
-            items: List<VideoItem>.from(items),
-            source: source,
-            initialIndex: index,
-            title: site.name,
-            // Keep the exact provider for history, likes and custom parsers.
-            site: site,
-            onLoadMore: () async {
-              final before = (_results[site.id] ?? []).length;
-              await _loadMore(site);
-              final all = _results[site.id] ?? [];
-              if (all.length <= before) return const <VideoItem>[];
-              return all.sublist(before);
-            },
-          ),
+          builder: (_) => site.kind == SiteKind.live
+              ? VideoFeedScreen(
+                  site: site,
+                  initialItems: List.of(items),
+                  initialIndex: index,
+                  initialItemsOnly: true,
+                  autoStart: true,
+                )
+              : SearchFeedScreen(
+                  items: List<VideoItem>.from(items),
+                  source: source,
+                  initialIndex: index,
+                  title: site.name,
+                  // Keep the exact provider for history, likes and custom parsers.
+                  site: site,
+                  onLoadMore: () async {
+                    final before = (_results[site.id] ?? []).length;
+                    await _loadMore(site);
+                    final all = _results[site.id] ?? [];
+                    if (all.length <= before) return const <VideoItem>[];
+                    return all.sublist(before);
+                  },
+                ),
         ),
       );
     } finally {
@@ -322,7 +357,7 @@ class _SearchScreenState extends State<SearchScreen> {
               return _message(
                 Icons.public_off_outlined,
                 '暂无可搜索的平台',
-                '可以在设置的“管理平台”中开启点播平台',
+                '可以在设置的“管理平台”中开启平台',
               );
             }
             if (_lastQuery.isEmpty) {
@@ -815,6 +850,7 @@ class _SearchScreenState extends State<SearchScreen> {
       items: items,
       preview: preview,
       portrait: drama,
+      live: site.kind == SiteKind.live,
       coverBuilder: drama ? huangGuoCover : null,
       onOpen: (i) => _openFeed(site, i),
       resolveDuration: parser == 'fangsung'

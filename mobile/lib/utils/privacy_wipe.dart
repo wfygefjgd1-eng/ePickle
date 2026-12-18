@@ -5,18 +5,23 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../services/feed_detail_cache.dart';
 import '../services/feed_list_cache.dart';
 import '../services/mirror_ranker.dart';
+import '../services/translator.dart';
 import '../services/watch_history.dart';
 
 /// Native privacy wipe: clears WebView data, cookies, cache, prefs, keychain.
 class PrivacyWipe {
   static const _channel = MethodChannel('privacy_browser/engine');
 
-  /// Only called after the destructive-action confirmation. Latch both
+  /// Only called after the destructive-action confirmation. Latch all
   /// writers first, then drain them before deleting any application data.
-  static Future<void> clearAndExit(WatchHistory history) async {
+  static Future<void> clearAndExit(
+    WatchHistory history, {
+    Translator? translator,
+  }) async {
     if (history.wiping) return;
     await Future.wait([
       history.wipeForExit(),
+      if (translator != null) translator.stopForWipe(),
       MirrorRanker.instance.stopForWipe(),
     ]);
     try {

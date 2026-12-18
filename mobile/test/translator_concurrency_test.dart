@@ -63,4 +63,100 @@ void main() {
     expect(titles, unorderedEquals(input));
     dio.close();
   });
+
+  test(
+    'saved title translation skips queued stale rows and accepts Japanese kanji with kana',
+    () async {
+      SharedPreferences.setMockInitialValues({});
+      final dio = Dio();
+      final requests = <String>[];
+      final release = Completer<void>();
+      final firstWave = Completer<void>();
+      dio.interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (options, handler) async {
+            requests.add(options.uri.queryParameters['q']!);
+            if (requests.length == 5) firstWave.complete();
+            await release.future;
+            handler.resolve(
+              Response(
+                requestOptions: options,
+                data: [
+                  [
+                    ['译文'],
+                  ],
+                ],
+              ),
+            );
+          },
+        ),
+      );
+      final translator = Translator(dio: dio);
+      var current = true;
+      final jobs = Future.wait([
+        for (final name in [
+          '東京での朝ごはん',
+          'second',
+          'third',
+          'fourth',
+          'fifth',
+          'gone',
+          '跳过中文',
+          'https://example.test',
+        ])
+          translator.savedTitleToZh(name, isCurrent: () => current),
+      ]);
+      try {
+        await firstWave.future.timeout(const Duration(seconds: 5));
+        expect(requests, hasLength(5));
+        current = false;
+      } finally {
+        release.complete();
+      }
+      final result = await jobs;
+      expect(result.take(5), everyElement('译文'));
+      expect(result.skip(5), ['gone', '跳过中文', 'https://example.test']);
+      expect(requests, hasLength(5));
+      await translator.stopForWipe();
+      dio.close();
+    },
+  );
+
+  testWidgets(
+    'privacy reset cancels translation cache writes and refuses late title requests',
+    (t) async {
+      SharedPreferences.setMockInitialValues({});
+      final dio = Dio();
+      var calls = 0;
+      dio.interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (options, handler) {
+            calls++;
+            handler.resolve(
+              Response(
+                requestOptions: options,
+                data: [
+                  [
+                    ['中文标题'],
+                  ],
+                ],
+              ),
+            );
+          },
+        ),
+      );
+      final translator = Translator(dio: dio);
+      final pending = translator.enToZh('test');
+      await t.pump(const Duration(milliseconds: 20));
+      expect(await pending, '中文标题');
+      await translator.stopForWipe();
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.clear();
+      expect(await translator.enToZh('late'), 'late');
+      await t.pump(const Duration(seconds: 2));
+      expect(calls, 1);
+      expect(prefs.getKeys(), isEmpty);
+      dio.close();
+    },
+  );
 }

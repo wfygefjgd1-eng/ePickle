@@ -57,6 +57,11 @@ class _AppearanceControls extends StatelessWidget {
           onChange: (search) =>
               settings.setAppearance(value.copyWith(search: search)),
         ),
+        _Toggle(
+          label: '首页显示历史记录和喜欢',
+          value: settings.showSavedOnHome,
+          onChanged: settings.setShowSavedOnHome,
+        ),
         _GroupExpansion(
           title: '分别调整布局',
           subtitle: Text(preset?.label ?? '自定义'),

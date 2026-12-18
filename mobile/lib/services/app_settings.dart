@@ -12,6 +12,17 @@ class AppSettings extends ChangeNotifier {
   Appearance _appearance = const Appearance();
   Appearance get appearance => _appearance;
   bool get classicTheme => _appearance.tone == AppTone.orange;
+  static const _savedHomeKey = 'home_show_history_likes';
+  bool _showSavedOnHome = true;
+  bool get showSavedOnHome => _showSavedOnHome;
+
+  Future<void> setShowSavedOnHome(bool value) => _setBool(
+    _savedHomeKey,
+    value,
+    current: _showSavedOnHome,
+    apply: (next) => _showSavedOnHome = next,
+  );
+
   bool _videoExpanded = false;
   bool get videoExpanded => _videoExpanded;
 
@@ -147,6 +158,7 @@ class AppSettings extends ChangeNotifier {
         legacyOrange: p.getBool(_classicKey),
       );
       _videoExpanded = p.getBool(_expandedKey) ?? false;
+      _showSavedOnHome = p.getBool(_savedHomeKey) ?? true;
       _skipIntro = p.getBool(_kSkipIntro) ?? true;
       _muted = p.getBool(_kMuted) ?? false;
       _qualityCap = p.getInt(_kQualityCap) ?? 0;

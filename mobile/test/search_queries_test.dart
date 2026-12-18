@@ -3,7 +3,10 @@ import 'dart:async';
 import 'package:epickle/models/video_item.dart';
 import 'package:epickle/screens/search_screen.dart';
 import 'package:epickle/services/app_settings.dart';
+import 'package:epickle/services/generic_site_api.dart';
 import 'package:epickle/services/huangguo_api.dart';
+import 'package:epickle/services/xvideos_api.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:epickle/services/langmei_api.dart';
 import 'package:epickle/services/layout_settings.dart';
 import 'package:epickle/services/phub_api.dart';
@@ -16,6 +19,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 
 class _Layout extends LayoutSettings {
+  @override
+  List<SiteDef> get enabledLiveSites => const [];
+
   @override
   List<SiteDef> get enabledVideoSites => [
     SiteDef.customFromUrl('https://fixture.test', parserId: 'langmei'),
@@ -61,6 +67,9 @@ class _Chinese extends Fake implements LangmeiApi {
 
 class _DramaLayout extends LayoutSettings {
   @override
+  List<SiteDef> get enabledLiveSites => const [];
+
+  @override
   List<SiteDef> get enabledVideoSites => [SourceCatalog.huangguo];
 }
 
@@ -78,7 +87,109 @@ class _Drama extends Fake implements HuangGuoApi {
   ];
 }
 
+class _Generic extends Fake implements GenericSiteApi {
+  final requests = <(String, String, int)>[];
+  @override
+  Future<List<VideoItem>> search(
+    SiteDef site,
+    String query, {
+    int page = 1,
+  }) async {
+    requests.add((site.id, query, page));
+    return [];
+  }
+}
+
+mixin _TrackedQueries {
+  final queries = <String>[];
+  Future<List<VideoItem>> search(String query, {int page = 1}) async {
+    queries.add(query);
+    return [];
+  }
+}
+
+class _XQueries extends Fake with _TrackedQueries implements XvideosApi {}
+
+class _DramaQueries extends Fake with _TrackedQueries implements HuangGuoApi {}
+
 void main() {
+  testWidgets(
+    'every enabled built-in and custom provider gets one appropriately localized query',
+    (t) async {
+      SharedPreferences.setMockInitialValues({});
+      final layout = LayoutSettings();
+      await layout.load();
+      await layout.addCustomSite('https://live.example', parser: 'stripchat');
+      await layout.addCustomSite('https://china.example', parser: 'md91');
+      final translator = _Translator();
+      final ph = _English();
+      final x = _XQueries();
+      final hg = _DramaQueries();
+      final api = _Generic();
+      await t.pumpWidget(
+        MultiProvider(
+          providers: [
+            ChangeNotifierProvider.value(value: layout),
+            ChangeNotifierProvider(create: (_) => AppSettings()),
+            Provider<Translator>.value(value: translator),
+            Provider<GenericSiteApi>.value(value: api),
+            Provider<XvideosApi>.value(value: x),
+            Provider<HuangGuoApi>.value(value: hg),
+            Provider<PhubApi>.value(value: ph),
+          ],
+          child: const MaterialApp(home: SearchScreen(initialQuery: '医生')),
+        ),
+      );
+      await t.pump();
+      expect(x.queries, isEmpty);
+      expect(hg.queries, ['医生']);
+      final sites = [...layout.enabledVideoSites, ...layout.enabledLiveSites];
+      expect(
+        sites.where((s) => !s.custom).map((s) => s.id),
+        unorderedEquals(
+          SourceCatalog.all.where((s) => s.ready).map((s) => s.id),
+        ),
+      );
+      expect(api.requests, isNotEmpty);
+      expect(api.requests.every((r) => r.$2 == '医生'), isTrue);
+      translator.translation.complete('doctor');
+      await t.pumpAndSettle();
+      expect(x.queries, ['doctor']);
+      expect(ph.queries, ['doctor']);
+      expect(
+        api.requests,
+        unorderedEquals([
+          for (final site in sites)
+            if (!['huangguo', 'pornhub', 'xvideos'].contains(site.id))
+              (
+                site.id,
+                [
+                      'md91',
+                      'qinav',
+                      'ro85',
+                      'papalah',
+                      'fangsung',
+                    ].contains(site.parserId ?? site.id)
+                    ? '医生'
+                    : 'doctor',
+                1,
+              ),
+        ]),
+      );
+      await layout.setSiteHidden(SourceCatalog.stripchat, true);
+      await layout.setSiteHidden(SourceCatalog.qinav, true);
+      api.requests.clear();
+      await t.enterText(find.byType(TextField), '新关键词');
+      await t.testTextInput.receiveAction(TextInputAction.search);
+      await t.pumpAndSettle();
+      final ids = api.requests.map((r) => r.$1);
+      expect(ids, isNot(contains('stripchat')));
+      expect(ids, isNot(contains('qinav')));
+      expect(ids, contains('chaturbate'));
+      expect(ids, containsAll(layout.customSites.map((s) => s.site.id)));
+    },
+  );
+
   testWidgets(
     'drama search shares one native cover request and preserves portrait metadata',
     (tester) async {

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:epickle/models/video_item.dart';
+import 'package:epickle/screens/saved_videos_page.dart';
 import 'package:epickle/screens/search_feed_screen.dart';
 import 'package:epickle/screens/video_feed_screen.dart';
 import 'package:epickle/widgets/stripchat_live_view.dart';
@@ -227,6 +228,10 @@ void main() {
       expect(decoder.urls[decoder.plays.last], 'https://fixture.test/a.mp4');
       expect(find.byIcon(Icons.favorite_rounded), findsOneWidget);
       await tap(t, find.byIcon(Icons.arrow_back_ios_new));
+      expect(find.text('完成'), findsOneWidget);
+      expect(find.byTooltip('取消喜欢'), findsOneWidget);
+      expect(decoder.urls[decoder.plays.last], 'https://fixture.test/a.mp4');
+      await tap(t, find.text('完成'));
       expect(decoder.urls[decoder.plays.last], 'https://fixture.test/b.mp4');
       expect(history.items.first.title, _videos[1].title);
       expect(find.byIcon(Icons.favorite_border_rounded), findsOneWidget);
@@ -245,12 +250,16 @@ void main() {
       await tap(t, heart);
       expect(history.likes, isEmpty);
       await tap(t, find.byIcon(Icons.arrow_back_ios_new));
-      await tap(t, find.text('settings'));
-      await tap(t, find.text('隐私'));
+      expect(find.text('点按爱心，把视频或直播加入喜欢'), findsOneWidget);
+      await tap(t, find.text('历史记录'));
       await tap(t, find.text(_videos[1].title));
       expect(decoder.urls[decoder.plays.last], 'https://fixture.test/b.mp4');
       expect(history.items, hasLength(2));
-      await tap(t, find.byIcon(Icons.arrow_back_ios_new));
+      await t.binding.handlePopRoute();
+      await t.pumpAndSettle();
+      expect(find.text(_videos[1].title), findsOneWidget);
+      expect(find.text('历史记录'), findsOneWidget);
+      await tap(t, find.text('完成'));
       await t.pumpWidget(const SizedBox.shrink());
       await t.pump(const Duration(seconds: 4));
     },
@@ -259,7 +268,52 @@ void main() {
   );
 
   testWidgets(
-    'live history uses the first frame, ignores failed rooms and preserves exit time',
+    'saved pages remain open after system and player back, with correct playback and hearts',
+    (t) async {
+      final (decoder, history) = await _openPlayerApp(
+        t,
+        () => DateTime(2026, 12, 18),
+      );
+      await history.record(_videos.first, siteId: 'xnxx');
+      await history.toggleLike(_videos.last, siteId: 'xnxx');
+      for (final likes in [false, true]) {
+        final item = likes ? _videos.last : _videos.first;
+        final ctx = t.element(find.text('play'));
+        unawaited(
+          Navigator.of(ctx).push(
+            MaterialPageRoute<void>(
+              builder: (_) => SavedVideosPage(likes: likes),
+            ),
+          ),
+        );
+        await t.pumpAndSettle();
+        await tap(t, find.text(item.title));
+        expect(decoder.urls[decoder.plays.last], '${item.url}.mp4');
+        expect(
+          find.byIcon(
+            likes ? Icons.favorite_rounded : Icons.favorite_border_rounded,
+          ),
+          findsOneWidget,
+        );
+        if (likes) {
+          await t.binding.handlePopRoute();
+          await t.pumpAndSettle();
+        } else {
+          await tap(t, find.byIcon(Icons.arrow_back_ios_new));
+        }
+        expect(find.byType(SavedVideosPage), findsOneWidget);
+        expect(find.text(likes ? '喜欢' : '历史记录'), findsOneWidget);
+        expect(find.text(item.title), findsOneWidget);
+        await tap(t, find.byTooltip('返回'));
+      }
+      await t.pumpWidget(const SizedBox.shrink());
+      await t.pump(const Duration(seconds: 4));
+    },
+    variant: variants,
+  );
+
+  testWidgets(
+    'live rooms can be liked and reopened without recording playback or failures',
     (t) async {
       var clock = DateTime(2026, 12, 18, 13, 20);
       final (decoder, history) = await _openPlayerApp(t, () => clock);
@@ -319,31 +373,38 @@ void main() {
       await t.pumpAndSettle();
       expect(find.byType(LiveRoomCover), findsOneWidget);
       expect(find.byType(CircularProgressIndicator), findsNothing);
-      expect(find.byKey(const ValueKey('video_like')), findsNothing);
+      final heart = find.byKey(const ValueKey('video_like'));
+      expect(heart, findsOneWidget);
       expect(decoder.urls, isEmpty);
       expect(history.items, isEmpty);
       final first = playbackId();
       await signal('onVideoPlaying', first);
       expect(find.byType(LiveRoomCover), findsNothing);
-      expect(history.items.single.item.url, room.url);
-      expect(history.items.single.siteId, site.id);
+      await tap(t, heart);
+      expect(history.items, isEmpty);
+      expect(history.likes.single.isLive, isTrue);
+      expect(history.likes.single.item.url, room.url);
+      expect(history.likes.single.siteId, site.id);
       clock = clock.add(const Duration(minutes: 2));
       await tap(t, find.byTooltip('返回'));
-      expect(history.items.single.time, clock);
-      final last = clock;
+      expect(history.items, isEmpty);
       clock = clock.add(const Duration(days: 1));
       await tap(t, find.text('settings'));
       await tap(t, find.text('隐私'));
+      expect(find.text(room.title), findsNothing);
+      await tap(t, find.text('喜欢'));
+      expect(find.text('直播'), findsOneWidget);
       await tap(t, find.text(room.title));
       final second = playbackId();
       expect(second, isNot(first));
+      expect(find.byIcon(Icons.favorite_rounded), findsOneWidget);
       await signal('onVideoPlaying', first);
-      expect(history.items.single.time, last);
+      expect(history.items, isEmpty);
       await signal('onLiveFailed', {'id': second, 'message': '主播已下播'});
-      expect(history.items.single.time, last);
       await tap(t, find.byTooltip('返回'));
-      expect(find.text('play'), findsOneWidget);
-      expect(history.items.single.time, last);
+      expect(history.items, isEmpty);
+      expect(find.text('直播'), findsOneWidget);
+      await tap(t, find.byTooltip('取消喜欢'));
       expect(history.likes, isEmpty);
       await t.pumpWidget(const SizedBox.shrink());
       await t.pump(const Duration(seconds: 4));

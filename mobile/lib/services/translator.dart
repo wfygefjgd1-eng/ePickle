@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 
 import 'package:dio/dio.dart';
@@ -9,11 +10,12 @@ import '../utils/http_client.dart';
 /// Free Google Translate endpoint + memory/disk cache.
 class Translator {
   Translator({Dio? dio})
-      : _dio = dio ??
-            AppHttpClient.create(
-              connectTimeout: const Duration(seconds: 15),
-              receiveTimeout: const Duration(seconds: 20),
-            );
+    : _dio =
+          dio ??
+          AppHttpClient.create(
+            connectTimeout: const Duration(seconds: 15),
+            receiveTimeout: const Duration(seconds: 20),
+          );
 
   final Dio _dio;
   final Map<String, String> _cache = {};
@@ -26,8 +28,47 @@ class Translator {
   Future<void>? _diskLoad;
   bool _diskLoaded = false;
   Timer? _persistTimer;
-  bool _persisting = false;
+  Future<void>? _persisting;
   bool _persistQueued = false;
+  bool _wiping = false;
+  final _cancel = CancelToken();
+  final _savedQueue = Queue<Completer<void>>();
+  int _activeSaved = 0;
+
+  /// Unbounded likes may span thousands of titles. Only translate rows
+  /// still needed as the user scrolls, without queuing a whole library.
+  Future<String> savedTitleToZh(
+    String title, {
+    required bool Function() isCurrent,
+  }) async {
+    if (_wiping || !needsTranslation(title)) return title;
+    if (_activeSaved >= 5) {
+      final slot = Completer<void>();
+      _savedQueue.addLast(slot);
+      await slot.future;
+    } else {
+      _activeSaved++;
+    }
+    try {
+      if (_wiping || !isCurrent()) return title;
+      return await enToZh(title);
+    } finally {
+      if (_savedQueue.isNotEmpty) {
+        _savedQueue.removeFirst().complete();
+      } else {
+        _activeSaved--;
+      }
+    }
+  }
+
+  Future<void> stopForWipe() async {
+    _wiping = true;
+    _persistTimer?.cancel();
+    _persistQueued = false;
+    _cancel.cancel('privacy reset');
+    _cache.clear();
+    await _persisting;
+  }
 
   static final _zhRe = RegExp(r'[\u4e00-\u9fff]');
 
@@ -43,12 +84,16 @@ class Translator {
   Future<void> _loadDisk() async {
     try {
       final p = await SharedPreferences.getInstance();
+      if (_wiping) return;
       final raw = p.getString(_diskKey);
       if (raw != null && raw.isNotEmpty) {
         final map = jsonDecode(raw);
         if (map is Map) {
           map.forEach((k, v) {
             if (k is String && v is String && k.isNotEmpty && v.isNotEmpty) {
+              // An old cached response that just echoes the source text
+              // would otherwise leave an untranslated title stuck forever.
+              if (k == 'en_zh-CN:$v' && !containsChinese(v)) return;
               _cache.putIfAbsent(k, () => v);
             }
           });
@@ -73,6 +118,7 @@ class Translator {
   Future<void> _persistDisk() async {
     try {
       final p = await SharedPreferences.getInstance();
+      if (_wiping) return;
       final entries = _cache.entries.toList();
       // Keep newest-ish tail if oversized
       final slice = entries.length > _maxDiskEntries
@@ -91,23 +137,34 @@ class Translator {
   }
 
   Future<void> _flushPersist() async {
-    if (_persisting) {
+    if (_wiping) return;
+    if (_persisting != null) {
       _persistQueued = true;
       return;
     }
-    _persisting = true;
-    try {
-      do {
-        _persistQueued = false;
-        await _persistDisk();
-      } while (_persistQueued);
-    } finally {
-      _persisting = false;
-    }
+    do {
+      _persistQueued = false;
+      await (_persisting = _persistDisk());
+      _persisting = null;
+    } while (_persistQueued && !_wiping);
   }
 
-  Future<String> enToZh(String text) async =>
-      _translate(text, from: 'en', to: 'zh-CN');
+  // Keep the existing English cache keys. Japanese titles with kanji also
+  // contain Han characters, so identify kana before skipping Chinese titles.
+  static final _otherScript = RegExp(
+    r'[\u3040-\u30ff\uac00-\ud7af\u0400-\u04ff\u0e00-\u0e7f]',
+  );
+  static bool needsTranslation(String text) =>
+      text.trim().isNotEmpty &&
+      !_url.hasMatch(text) &&
+      (_otherScript.hasMatch(text) || !_zhRe.hasMatch(text));
+  static final _url = RegExp(r'https?://', caseSensitive: false);
+
+  Future<String> enToZh(String text) async => _translate(
+    text,
+    from: _otherScript.hasMatch(text) ? 'auto' : 'en',
+    to: 'zh-CN',
+  );
 
   Future<String> zhToEn(String text) async =>
       _translate(text, from: 'zh-CN', to: 'en');
@@ -118,11 +175,12 @@ class Translator {
     required String to,
   }) async {
     final raw = text.trim();
-    if (raw.isEmpty) return text;
+    if (_wiping || raw.isEmpty) return text;
     if (from == 'en' && to.startsWith('zh') && containsChinese(raw)) {
       return text;
     }
     await _ensureDisk();
+    if (_wiping) return text;
     final key = '${from}_$to:$raw';
     final hit = _cache[key];
     if (hit != null) {
@@ -145,12 +203,16 @@ class Translator {
       final encoded = Uri.encodeQueryComponent(
         raw.length > 4500 ? raw.substring(0, 4500) : raw,
       );
+      // Auto-detect non-English Latin titles too, while keeping the old
+      // en_zh-CN cache keys for already translated English titles.
+      final source = from == 'en' && to == 'zh-CN' ? 'auto' : from;
       final url =
-          'https://translate.googleapis.com/translate_a/single?client=gtx&sl=$from&tl=$to&dt=t&q=$encoded';
+          'https://translate.googleapis.com/translate_a/single?client=gtx&sl=$source&tl=$to&dt=t&q=$encoded';
       // Must request JSON — AppHttpClient defaults to plain text.
       final res = await _dio.get(
         url,
         options: Options(responseType: ResponseType.json),
+        cancelToken: _cancel,
       );
       dynamic data = res.data;
       if (data is String) {
@@ -168,7 +230,7 @@ class Translator {
         }
       }
       final out = buf.toString().trim();
-      if (out.isEmpty) return null;
+      if (_wiping || out.isEmpty) return null;
       final result = out;
       if (_looksLikeGarbageTitle(result) && !_looksLikeGarbageTitle(raw)) {
         return null;

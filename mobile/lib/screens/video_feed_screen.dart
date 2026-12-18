@@ -45,6 +45,7 @@ class VideoFeedScreen extends StatefulWidget {
     this.tagId,
     this.initialItems = const [],
     this.initialIndex = 0,
+    this.initialItemsOnly = false,
   });
 
   final VideoFeedKind kind;
@@ -55,6 +56,9 @@ class VideoFeedScreen extends StatefulWidget {
   final String? tagId;
   final List<VideoItem> initialItems;
   final int initialIndex;
+
+  /// A saved room or search snapshot must not append the popular feed.
+  final bool initialItemsOnly;
 
   @override
   State<VideoFeedScreen> createState() => VideoFeedScreenState();
@@ -460,8 +464,14 @@ class VideoFeedScreenState extends State<VideoFeedScreen>
   }
 
   void _recordWatch(VideoItem item) {
-    if (!_canRun) return;
-    _watchSession.started(item, siteId: _siteId, title: _currentDetail?.title);
+    if (!_canRun || widget.site?.kind == SiteKind.live) return;
+    _watchSession.started(
+      item,
+      siteId: _siteId,
+      title: SavedVideo.hasChinese(_titleText)
+          ? _titleText
+          : _currentDetail?.title,
+    );
   }
 
   void _syncAutoRotateListening() {
@@ -1061,7 +1071,7 @@ class VideoFeedScreenState extends State<VideoFeedScreen>
   }
 
   Future<void> _loadMore() async {
-    if (_loadingMore || !_appInForeground) return;
+    if (widget.initialItemsOnly || _loadingMore || !_appInForeground) return;
     final lifecycleEpoch = _lifecycleEpoch;
     setState(() {
       _loadingMore = true;
@@ -2370,7 +2380,7 @@ class VideoFeedScreenState extends State<VideoFeedScreen>
     // 返回时已换片就不再把旧标题的译文盖到新片的标题栏上。
     final seq = _loadSeq;
     // Already Chinese (e.g. 中 tab) — keep as-is.
-    if (RegExp(r'[\u4e00-\u9fff]').hasMatch(title)) {
+    if (!Translator.needsTranslation(title)) {
       if (mounted && seq == _loadSeq) setState(() => _titleText = title);
       return;
     }
@@ -2380,8 +2390,16 @@ class VideoFeedScreenState extends State<VideoFeedScreen>
       setState(() => _titleText = zh);
       // Also update list item so next swipe shows Chinese immediately.
       final i = _currentIndex;
-      if (i >= 0 && i < _items.length && _items[i].title == title) {
-        _items[i] = _items[i].copyWith(title: zh);
+      if (i >= 0 && i < _items.length) {
+        final item = _items[i];
+        if (item.title == title) _items[i] = item.copyWith(title: zh);
+        unawaited(
+          context.read<WatchHistory>().translateTitle(
+            SavedVideo.keyFor(item, _siteId),
+            title,
+            zh,
+          ),
+        );
       }
     } catch (_) {}
   }
@@ -2645,6 +2663,7 @@ class VideoFeedScreenState extends State<VideoFeedScreen>
     }
     showPlayerSettingsSheet(
       context,
+      player: this,
       qualityHeights: heights.isEmpty ? null : heights,
       onFastForward: _fastForward,
       onQualityChanged: () {

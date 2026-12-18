@@ -1,6 +1,7 @@
 import 'package:epickle/app_player.dart';
 import 'package:epickle/models/video_item.dart';
 import 'package:epickle/screens/home_page.dart';
+import 'package:epickle/screens/saved_videos_page.dart';
 import 'package:epickle/services/app_settings.dart';
 import 'package:epickle/services/appearance.dart';
 import 'package:epickle/services/feed_list_cache.dart';
@@ -51,8 +52,8 @@ Future<(AppSettings, LayoutSettings)> _start(
   PackageInfo.setMockInitialValues(
     appName: 'GaN',
     packageName: 'com.epickle.player',
-    version: '2.8.81',
-    buildNumber: '364',
+    version: '2.8.82',
+    buildNumber: '365',
     buildSignature: '',
   );
   final settings = AppSettings();
@@ -62,7 +63,13 @@ Future<(AppSettings, LayoutSettings)> _start(
     if (site.directoryTags.isNotEmpty) _cache(site, site.directoryTags.first);
   }
   await t.pumpWidget(
-    PlayerApp(settings: settings, layout: layout, history: WatchHistory()),
+    PlayerApp(
+      settings: settings,
+      layout: layout,
+      history: WatchHistory(
+        supportDirectory: () async => throw StateError('in-memory test'),
+      ),
+    ),
   );
   await t.pump(const Duration(milliseconds: 700));
   await t.pumpAndSettle();
@@ -154,7 +161,7 @@ void main() {
       expect(s.appearance.tone, AppTone.blue);
       await _tap(t, find.text('完成'));
       expect(find.byTooltip('切换分组列表'), findsNothing);
-      expect(find.text('GaN 2.8.81'), findsOneWidget);
+      expect(find.text('GaN 2.8.82'), findsOneWidget);
       await _stop(t);
     },
   );
@@ -196,13 +203,67 @@ void main() {
   );
 
   testWidgets(
+    'home shortcuts sit below the fold and can be hidden without disabling private lists',
+    (t) async {
+      final (settings, layout) = await _start(t);
+      final left = _key('home_history');
+      final right = _key('home_likes');
+      expect(settings.showSavedOnHome, isTrue);
+      await t.ensureVisible(left);
+      await t.pumpAndSettle();
+      expect(
+        t.getTopLeft(left).dy,
+        greaterThan(t.getBottomLeft(_key('platform_fold')).dy),
+      );
+      expect(t.getCenter(left).dy, t.getCenter(right).dy);
+      expect(t.getCenter(left).dx, lessThan(t.getCenter(right).dx));
+      expect(t.getSize(left).height, greaterThanOrEqualTo(48));
+      for (final likes in [false, true]) {
+        await _tap(t, likes ? right : left);
+        expect(
+          t.widget<SavedVideosPage>(find.byType(SavedVideosPage)).likes,
+          likes,
+        );
+        await _tap(t, find.byTooltip('返回'));
+      }
+      await _tap(t, find.byTooltip('设置'));
+      await _tap(t, find.text('外观与布局'));
+      await _tap(t, find.text('首页显示历史记录和喜欢'));
+      await _tap(t, find.text('完成'));
+      expect(left, findsNothing);
+      expect(right, findsNothing);
+      final restored = AppSettings();
+      await restored.load();
+      expect(restored.showSavedOnHome, isFalse);
+      await _tap(t, find.byTooltip('设置'));
+      await _tap(t, find.text('隐私'));
+      expect(find.text('历史记录'), findsOneWidget);
+      expect(find.text('喜欢'), findsOneWidget);
+      await _tap(t, find.text('完成'));
+      await layout.setEnabledVideoIds(
+        layout.enabledVideoSites.take(4).map((e) => e.id).toList(),
+      );
+      await settings.setShowSavedOnHome(true);
+      await t.pumpAndSettle();
+      expect(_key('platform_fold'), findsNothing);
+      expect(left, findsOneWidget);
+      expect(right, findsOneWidget);
+      await _stop(t);
+    },
+    variant: const TargetPlatformVariant({
+      TargetPlatform.android,
+      TargetPlatform.iOS,
+    }),
+  );
+
+  testWidgets(
     'home fold and quick switch survive restart without changing other layouts',
     (t) async {
       final (s, layout) = await _start(t);
       final sites = layout.enabledVideoSites;
       final lives = layout.enabledLiveSites;
       expect(find.text('GaN'), findsOneWidget);
-      expect(find.text('v2.8.81'), findsOneWidget);
+      expect(find.text('v2.8.82'), findsOneWidget);
       expect(
         t.getTopLeft(_key('open_${lives.first.id}')).dy,
         lessThan(t.getTopLeft(_key('open_${sites.first.id}')).dy),

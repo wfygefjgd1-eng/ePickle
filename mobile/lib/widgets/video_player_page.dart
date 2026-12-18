@@ -445,8 +445,7 @@ class _VideoPlayerPageState extends State<VideoPlayerPage> {
               ),
             ),
           ),
-        if (!widget.isLive &&
-            (!widget.immersive || _showExitButton) &&
+        if ((!widget.immersive || _showExitButton) &&
             widget.currentIndex >= 0 &&
             widget.currentIndex < widget.items.length)
           VideoLikeButton(

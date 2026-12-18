@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:dio/dio.dart';
 import 'package:epickle/app_theme.dart';
 import 'package:epickle/models/video_item.dart';
 import 'package:epickle/screens/saved_video_player.dart';
@@ -9,6 +10,7 @@ import 'package:epickle/services/app_settings.dart';
 import 'package:epickle/services/layout_settings.dart';
 import 'package:epickle/services/mirror_ranker.dart';
 import 'package:epickle/services/source_catalog.dart';
+import 'package:epickle/services/translator.dart';
 import 'package:epickle/services/watch_history.dart';
 import 'package:epickle/widgets/player_settings_sheet.dart';
 import 'package:epickle/widgets/video_like_button.dart';
@@ -38,6 +40,7 @@ Future<void> _open(
   WidgetTester t,
   WatchHistory history, {
   double scale = 1,
+  Translator? translator,
   Size size = const Size(393, 852),
 }) async {
   t.view.devicePixelRatio = 1;
@@ -49,6 +52,7 @@ Future<void> _open(
     MultiProvider(
       providers: [
         ChangeNotifierProvider.value(value: history),
+        if (translator != null) Provider.value(value: translator),
         ChangeNotifierProvider(create: (_) => AppSettings()),
         ChangeNotifierProvider(create: (_) => LayoutSettings()),
       ],
@@ -141,7 +145,7 @@ void main() {
       await history.record(_first);
       await history.toggleLike(_second);
       await _open(t, history);
-      expect(find.text('观看历史'), findsOneWidget);
+      expect(find.text('历史记录'), findsOneWidget);
       expect(find.text('喜欢'), findsOneWidget);
       expect(find.text('我的收藏'), findsNothing);
       expect(find.text(_first.title), findsOneWidget);
@@ -166,6 +170,67 @@ void main() {
       await _tap(t, find.text('完成'));
     },
     variant: platforms,
+  );
+
+  testWidgets(
+    'privacy uses existing Chinese titles, the old translator cache and safe on-demand translations',
+    (t) async {
+      SharedPreferences.setMockInitialValues({
+        'translator_disk_v1':
+            '{"en_zh-CN:Morning walk":"清晨漫步","en_zh-CN:Sunset at sea":"Sunset at sea"}',
+      });
+      final calls = <String>[];
+      final dio = Dio()
+        ..interceptors.add(
+          InterceptorsWrapper(
+            onRequest: (request, handler) {
+              final query = request.uri.queryParameters;
+              calls.add(query['q']!);
+              handler.resolve(
+                Response(
+                  requestOptions: request,
+                  data: [
+                    [
+                      ['海上的日落'],
+                    ],
+                  ],
+                ),
+              );
+            },
+          ),
+        );
+      final translator = Translator(dio: dio);
+      final history = _records();
+      final first = _first.copyWith(title: 'Morning walk');
+      final second = _second.copyWith(title: 'Sunset at sea');
+      await history.record(first);
+      await history.record(second);
+      await history.toggleLike(second);
+      await history.toggleLike(
+        const VideoItem(
+          url: 'https://stripchat.com/radio_room',
+          title: 'radio_room',
+        ),
+        siteId: 'stripchat',
+      );
+      await history.toggleLike(
+        const VideoItem(url: 'https://demo.example/a1', title: '原来的中文'),
+      );
+      await _open(t, history, translator: translator);
+      expect(find.text('清晨漫步'), findsOneWidget);
+      expect(find.text('海上的日落'), findsOneWidget);
+      expect(find.text('直播'), findsNothing);
+      expect(history.items.first.item.url, second.url);
+      expect(history.items.first.time, DateTime(2026, 12, 17, 9, 5, 7));
+      await _tap(t, find.text('喜欢'));
+      expect(find.text('直播'), findsOneWidget);
+      expect(find.text('radio_room'), findsOneWidget);
+      expect(find.text('原来的中文'), findsOneWidget);
+      expect(find.text('海上的日落'), findsOneWidget);
+      expect(calls, ['Sunset at sea']);
+      await translator.stopForWipe();
+      dio.close();
+    },
   );
 
   testWidgets(

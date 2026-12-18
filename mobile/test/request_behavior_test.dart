@@ -67,11 +67,11 @@ void main() {
         <a href="/view_video.php?viewkey=second" title="Second video">
           <img src="https://fixture.test/b.jpg"><var class="duration">1:05:09</var>
         </a>
-        <a href="/view_video.php?viewkey=third" title="Short clip">
+        <a href="/view_video.php?viewkey=third" title="Short video">
           <img src="https://fixture.test/c.jpg"><span class="bgEffect time">0:10</span>
         </a>
       ''');
-    final items = await PhubApi(dio: dio).search('fixture');
+    final items = await PhubApi(dio: dio).search('video');
     expect(items.map((item) => item.viewkey), ['first', 'second']);
     expect(items.map((item) => item.duration), ['3:21', '1:05:09']);
   });

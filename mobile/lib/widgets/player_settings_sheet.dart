@@ -11,13 +11,13 @@ import 'package:package_info_plus/package_info_plus.dart';
 import 'package:provider/provider.dart';
 
 import '../screens/hidden_sites_page.dart';
-import '../screens/saved_video_player.dart';
+import '../screens/saved_videos_page.dart';
 import '../services/app_settings.dart';
 import '../services/appearance.dart';
 import '../services/layout_settings.dart';
+import '../services/translator.dart';
 import '../services/watch_history.dart';
 import '../utils/privacy_wipe.dart';
-import 'video_like_button.dart';
 
 part 'player_settings_part_appearance.dart';
 part 'player_settings_part_components.dart';
@@ -27,6 +27,7 @@ part 'player_settings_part_privacy.dart';
 
 Future<void> showPlayerSettingsSheet(
   BuildContext context, {
+  RouteAware? player,
   VoidCallback? onQualityChanged,
   VoidCallback? onFastForward,
   List<int>? qualityHeights,
@@ -35,7 +36,11 @@ Future<void> showPlayerSettingsSheet(
     0,
     ...(qualityHeights ?? const [360, 480, 720, 1080]),
   }.toList()..sort();
-  final selected = await showModalBottomSheet<SavedVideo>(
+  // A modal sits between two PageRoutes, so the PageRoute observer cannot
+  // pause the old player. Keep it paused until the whole sheet is dismissed,
+  // including when more than one saved video is opened in succession.
+  var covered = false;
+  await showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
     useSafeArea: true,
@@ -44,17 +49,14 @@ Future<void> showPlayerSettingsSheet(
       options: options,
       onQualityChanged: onQualityChanged,
       inPlayer: onQualityChanged != null || qualityHeights != null,
+      onOpenPlayer: () {
+        if (covered || !context.mounted) return;
+        covered = true;
+        player?.didPushNext();
+      },
     ),
   );
-  if (selected == null || !context.mounted) return;
-  final player = savedVideoPlayer(selected, context.read<LayoutSettings>());
-  if (player == null) {
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(const SnackBar(content: Text('原平台或视频地址已失效，无法打开')));
-    return;
-  }
-  await Navigator.of(context).push(MaterialPageRoute(builder: (_) => player));
+  if (covered && context.mounted) player?.didPopNext();
 }
 
 enum _Section {
@@ -72,11 +74,13 @@ enum _Section {
 
 class _SettingsSheet extends StatefulWidget {
   const _SettingsSheet({
+    required this.onOpenPlayer,
     required this.options,
     required this.onQualityChanged,
     required this.inPlayer,
   });
 
+  final VoidCallback onOpenPlayer;
   final List<int> options;
   final VoidCallback? onQualityChanged;
   final bool inPlayer;
@@ -147,7 +151,7 @@ class _SettingsSheetState extends State<_SettingsSheet> {
       _Section.platforms:
           '${layout.enabledVideoSites.length} 个点播 · ${layout.enabledLiveSites.length} 个直播',
       _Section.playback: '$quality · ${settings.skipIntro ? '跳过片头' : '保留片头'}',
-      _Section.privacy: '观看历史与喜欢',
+      _Section.privacy: '历史记录与喜欢',
     };
     final sections = [
       if (widget.inPlayer) _Section.playback,
@@ -165,7 +169,7 @@ class _SettingsSheetState extends State<_SettingsSheet> {
         widget.options,
         widget.onQualityChanged,
       ),
-      _Section.privacy => const _PrivacyControls(),
+      _Section.privacy => _PrivacyControls(onOpenPlayer: widget.onOpenPlayer),
     };
     final content = SingleChildScrollView(
       padding: EdgeInsets.fromLTRB(

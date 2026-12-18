@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../screens/hidden_sites_page.dart';
+import '../screens/saved_videos_page.dart';
 import '../services/app_settings.dart';
 import '../services/appearance.dart';
 import '../services/mirror_ranker.dart';
@@ -34,6 +35,9 @@ class HomePlatforms extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final settings = context.read<AppSettings>();
+    final showSaved = context.select<AppSettings, bool>(
+      (s) => s.showSavedOnHome,
+    );
     final expanded = context.select<AppSettings, bool>((s) => s.videoExpanded);
     final manual = context.select<AppSettings, bool>(
       (s) => s.manualMirrorEnabled,
@@ -163,7 +167,9 @@ class HomePlatforms extends StatelessWidget {
       // Reveal newly added rows when the fold button is already at the
       // bottom of the screen. Never skip past a long list of custom sites.
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!scrollable.mounted || !context.mounted || !settings.videoExpanded) {
+        if (!scrollable.mounted ||
+            !context.mounted ||
+            !settings.videoExpanded) {
           return;
         }
         final scroll = scrollable.position;
@@ -261,6 +267,17 @@ class HomePlatforms extends StatelessWidget {
             ),
           ),
         ),
+      if (showSaved)
+        Padding(
+          padding: EdgeInsets.only(top: foldable || original ? 6 : 12),
+          child: const Row(
+            children: [
+              Expanded(child: _SavedShortcut(likes: false)),
+              SizedBox(width: 12),
+              Expanded(child: _SavedShortcut(likes: true)),
+            ],
+          ),
+        ),
     ];
     return ListView(
       key: const PageStorageKey('home_platforms'),
@@ -280,6 +297,81 @@ class HomePlatforms extends StatelessWidget {
   }
 }
 
+class _SavedShortcut extends StatelessWidget {
+  const _SavedShortcut({required this.likes});
+
+  final bool likes;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final tint = likes ? const Color(0xFFFF375F) : const Color(0xFF007AFF);
+    final icon = DecoratedBox(
+      decoration: BoxDecoration(
+        color: tint.withValues(alpha: .12),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: SizedBox.square(
+        dimension: 38,
+        child: Icon(
+          likes ? Icons.favorite_rounded : Icons.history_rounded,
+          size: 23,
+          color: tint,
+        ),
+      ),
+    );
+    final label = Text(
+      likes ? '喜欢' : '历史记录',
+      textAlign: TextAlign.center,
+      style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 16),
+    );
+    return Semantics(
+      button: true,
+      child: Material(
+        color: colors.surface,
+        clipBehavior: Clip.antiAlias,
+        borderRadius: BorderRadius.circular(18),
+        child: InkWell(
+          key: ValueKey(likes ? 'home_likes' : 'home_history'),
+          onTap: () => Navigator.of(context).push(
+            MaterialPageRoute<void>(
+              builder: (_) => SavedVideosPage(likes: likes),
+            ),
+          ),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 70),
+            child: LayoutBuilder(
+              builder: (context, box) {
+                final stacked =
+                    box.maxWidth <
+                    74 + MediaQuery.textScalerOf(context).scale(16) * 4;
+                return Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 12,
+                  ),
+                  child: stacked
+                      ? Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [icon, const SizedBox(height: 6), label],
+                        )
+                      : Row(
+                          children: [
+                            icon,
+                            const SizedBox(width: 9),
+                            Flexible(child: label),
+                          ],
+                        ),
+                );
+              },
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _PlatformHeading extends StatelessWidget {
   const _PlatformHeading({required this.live, required this.count});
   final bool live;
@@ -288,9 +380,9 @@ class _PlatformHeading extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     return Padding(
-      padding: const EdgeInsets.only(left: 2, top: 4),
+      padding: const EdgeInsets.only(left: 2, top: 2),
       child: ConstrainedBox(
-        constraints: const BoxConstraints(minHeight: 48),
+        constraints: const BoxConstraints(minHeight: 44),
         child: Row(
           children: [
             if (live) ...[
@@ -378,10 +470,12 @@ class _SiteTile extends StatelessWidget {
           onTap: onTap,
           onLongPress: onLongPress,
           child: Container(
-            constraints: BoxConstraints(minHeight: grouped ? 64 : 76),
+            constraints: BoxConstraints(
+              minHeight: grouped ? 64 : (compact ? 70 : 76),
+            ),
             padding: EdgeInsets.symmetric(
               horizontal: compact ? 12 : 15,
-              vertical: grouped ? 10 : 13,
+              vertical: grouped || compact ? 10 : 13,
             ),
             child: Row(
               children: [

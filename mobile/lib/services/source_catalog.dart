@@ -1944,7 +1944,6 @@ class SourceCatalog {
     kind: SiteKind.live,
     color: 0xFFD32F2F,
     letter: 'S',
-    searchable: false,
     ready: true,
     mirrors: [
       'https://zh.stripchat.com',
@@ -1963,7 +1962,6 @@ class SourceCatalog {
     kind: SiteKind.live,
     color: 0xFFF57C00,
     letter: 'C',
-    searchable: false,
     ready: true,
     mirrors: [
       'https://chaturbate.com',

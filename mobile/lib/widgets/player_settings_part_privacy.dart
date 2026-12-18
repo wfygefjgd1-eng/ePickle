@@ -1,7 +1,8 @@
 part of 'player_settings_sheet.dart';
 
 class _PrivacyControls extends StatefulWidget {
-  const _PrivacyControls();
+  const _PrivacyControls({required this.onOpenPlayer});
+  final VoidCallback onOpenPlayer;
 
   @override
   State<_PrivacyControls> createState() => _PrivacyControlsState();
@@ -18,19 +19,6 @@ class _PrivacyControlsState extends State<_PrivacyControls> {
     unawaited(context.read<WatchHistory>().load());
   }
 
-  String _date(DateTime? value) {
-    if (value == null) return '时间未知';
-    final t = value.toLocal();
-    String two(int n) => n.toString().padLeft(2, '0');
-    return '${t.year}-${two(t.month)}-${two(t.day)}  ${two(t.hour)}:${two(t.minute)}:${two(t.second)}';
-  }
-
-  void _open(SavedVideo video) {
-    if (ModalRoute.of(context)?.isCurrent == true) {
-      Navigator.of(context).pop(video);
-    }
-  }
-
   Future<void> _wipe(WatchHistory history) async {
     final ok = await _confirm(
       context,
@@ -41,7 +29,10 @@ class _PrivacyControlsState extends State<_PrivacyControls> {
       '清理并退出',
     );
     if (!ok || !mounted || history.wiping) return;
-    await PrivacyWipe.clearAndExit(history);
+    await PrivacyWipe.clearAndExit(
+      history,
+      translator: context.read<Translator?>(),
+    );
   }
 
   @override
@@ -60,7 +51,7 @@ class _PrivacyControlsState extends State<_PrivacyControls> {
             children: const {
               false: Padding(
                 padding: EdgeInsets.symmetric(vertical: 4),
-                child: Text('观看历史', style: TextStyle(fontSize: 14)),
+                child: Text('历史记录', style: TextStyle(fontSize: 14)),
               ),
               true: Padding(
                 padding: EdgeInsets.symmetric(vertical: 4),
@@ -82,49 +73,18 @@ class _PrivacyControlsState extends State<_PrivacyControls> {
             child: Text(
               !history.ready
                   ? '正在读取…'
-                  : (_showLikes ? '点按视频上的爱心加入喜欢' : '暂无观看历史'),
+                  : (_showLikes ? '点按爱心，把视频或直播加入喜欢' : '暂无观看历史'),
               textAlign: TextAlign.center,
               style: TextStyle(fontSize: 13, color: colors.onSurfaceVariant),
             ),
           )
         else ...[
           for (final video in data.take(_limit)) ...[
-            ListTile(
+            SavedVideoTile(
               key: ValueKey(video.key),
-              title: Text(
-                video.title,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  fontSize: 15,
-                  fontWeight: FontWeight.w500,
-                ),
-              ),
-              subtitle: Text(
-                _date(video.time),
-                style: TextStyle(
-                  color: colors.onSurfaceVariant,
-                  fontSize: 12,
-                  fontFeatures: const [FontFeature.tabularFigures()],
-                ),
-              ),
-              onTap: () => _open(video),
-              trailing: _showLikes
-                  ? IconButton(
-                      tooltip: '取消喜欢',
-                      icon: const Icon(
-                        Icons.favorite_rounded,
-                        color: VideoLikeButton.activeColor,
-                      ),
-                      onPressed: () => unawaited(
-                        history.toggleLike(video.item, siteId: video.siteId),
-                      ),
-                    )
-                  : Icon(
-                      Icons.chevron_right_rounded,
-                      size: 20,
-                      color: colors.outline,
-                    ),
+              video: video,
+              likes: _showLikes,
+              onOpenPlayer: widget.onOpenPlayer,
             ),
             const Divider(indent: 16, height: 1),
           ],

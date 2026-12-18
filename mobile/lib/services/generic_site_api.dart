@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:dio/dio.dart';
+import 'package:html/parser.dart' as html_parser;
 
 import '../models/video_item.dart';
 import '../utils/des_ecb.dart';
@@ -11,7 +12,10 @@ import '../utils/native_browser_http.dart';
 import 'langmei_api.dart';
 import 'phub_api.dart';
 import 'mirror_ranker.dart';
+import 'search_match.dart';
 import 'source_catalog.dart';
+
+part 'generic_site_search.dart';
 
 /// Keeps the HTTP status available after native/browser fallback attempts.
 /// A plain error string is too easy to lose or misclassify.
@@ -229,7 +233,7 @@ class GenericSiteApi {
   );
   static final _rePlainHms = RegExp(r'^\d{1,2}:\d{2}(?::\d{2})?$');
   static final _reDurationWord = RegExp(
-    r'(?:\b(?:h|hr|hrs|hour|hours|min|mins|minute|minutes|sec|secs|second|seconds)\b)|(?:小时|分钟|秒|分)',
+    r'(?:(?<![a-z])(?:h|hr|hrs|hour|hours|min|mins|minute|minutes|sec|secs|second|seconds)\b)|(?:小时|分钟|秒|分)',
   );
   static final _reDurHms = RegExp(r'(?<!\d)(\d{1,2}):([0-5]\d):([0-5]\d)(?!\d)');
   static final _reDurMs = RegExp(r'(?<!\d)(\d{1,3}):([0-5]\d)(?!\d)');
@@ -589,6 +593,7 @@ class GenericSiteApi {
     Duration timeout = _requestTimeout,
     CancelToken? cancelToken,
     void Function(int statusCode)? onStatus,
+    bool search = false,
   }) async {
     final origin = _originOf(url);
     final cookieHeader = origin == null ? null : _cookieHeader(origin);
@@ -666,6 +671,9 @@ class GenericSiteApi {
     final status = res.statusCode ?? 0;
     _checkFangsungRegion(url, res.data);
     onStatus?.call(status);
+    // Some missing searches are 404 pages full of unrelated home cards.
+    // Never parse such a response as a successful list.
+    if (search && status == 404 && !_isBlockedHtml(res.data ?? '')) return '';
     if (res.statusCode == 403 || res.statusCode == 404) {
       // 404 例外：若干聚合站（hot-sex-tube 等）把不存在的分类/搜索页
       // 回跳成"首页克隆卡流"仍返回 404 状态，这是服务器语义里的兜底
@@ -1039,6 +1047,7 @@ class GenericSiteApi {
     Map<String, String>? extraHeaders,
     bool Function(String html, String base)? accept,
     DateTime? deadline,
+    bool search = false,
   }) async {
     final cancelEpoch = _cancelEpoch;
     final mirrors = _mirrorsFor(site);
@@ -1060,6 +1069,7 @@ class GenericSiteApi {
         var html = await _getHtml(
           url,
           headers: headers,
+          search: search,
           timeout: _requestBudget(deadline),
           cancelToken: cancelToken,
           onStatus: (status) {
@@ -1985,63 +1995,42 @@ class GenericSiteApi {
     final q = query.trim();
     if (q.isEmpty) return [];
     final deadline = DateTime.now().add(_searchResolveTimeout);
+    final p = page < 1 ? 1 : page;
+    if (site.kind == SiteKind.live) return _searchRooms(site, q, p, deadline);
+    if ((site.parserId ?? site.id) == 'qinav') {
+      return _searchQinav(site, q, p, deadline);
+    }
     final epoch = _cancelEpoch;
-    final enc = Uri.encodeQueryComponent(q);
-    final paths = _searchPaths(site, enc, page);
-    final seen = <String>{};
-    // Snapshot before the loop so the first page's own items survive the
-    // freshness filter while later paths' duplicates drop.
-    final startSeen = <String>{...seen};
-    // 只要有过一条成功返回的页面，就维持"空解析 = 该站确无结果"的原行为；
-    // 一条都没抓到（纯传输层失败）时不能把失败伪装成"无结果"。
-    var fetchedAnyPage = false;
+    final paths = _searchPaths(site, Uri.encodeQueryComponent(q), p);
     Object? lastError;
     for (final pathFn in paths) {
       if (_cancelEpoch != epoch) throw _cancelError('');
       try {
-        // Accept 解析必须无副作用：用一次性 set 解析并按 html 本身缓存。
-        // 按 base 缓存会在原生渲染重试时复用被拦截页的空解析 —— 渲染出的
-        // 新 html 永远不会被解析，搜索在 Cloudflare 站上必挂。
-        final parsedByHtml = <(String, String), List<VideoItem>>{};
+        // null signals unrecognized markup; [] is a confirmed empty result.
+        // A rendered retry has a new body, even when the mirror stays the same.
+        final parsed = <(String, String), List<VideoItem>?>{};
         final fetched = await _fetchPageWithMirrors(
           site,
           pathFn,
           deadline: deadline,
-          accept: (html, base) {
-            // 注意：accept 在探测阶段就会被调用来筛镜像，此刻页面还不算
-            // "抓到"——若在这里置位 fetchedAnyPage，探测页后续被拦截/结构
-            // 不匹配抛错时，真实网络错误会被吞成"无结果"。与 fetchFeed 的
-            // parsedAnyPage 一致：只在 _fetchPageWithMirrors 成功返回后置位。
-            final items = parsedByHtml.putIfAbsent(
-              (base, html),
-              () => _parseSearchResponse(html, base, <String>{}, site),
-            );
-            if (items.isEmpty) return false;
-            return true;
-          },
+          search: true,
+          accept: (html, base) => parsed.putIfAbsent(
+            (base, html),
+            () => _parseSearchPage(html, base, site, q, p),
+          ) != null,
         );
-        fetchedAnyPage = true;
-        final list =
-            parsedByHtml[(fetched.base, fetched.html)] ?? const <VideoItem>[];
-        final fresh = <VideoItem>[];
-        for (final it in list) {
-          if (startSeen.add(it.viewkey)) fresh.add(it);
-        }
-        if (fresh.isNotEmpty) return fresh;
+        final list = parsed[(fetched.base, fetched.html)]!;
+        final seen = <String>{};
+        return list.where((item) => seen.add(item.viewkey)).toList();
       } catch (e) {
         if (e is DioException && CancelToken.isCancel(e)) rethrow;
         if (DateTime.now().isAfter(deadline)) {
           throw PhubException('搜索超时，请重试或切换网络');
         }
         lastError = e;
-        continue;
       }
     }
-    if (DateTime.now().isAfter(deadline)) {
-      // A timed-out search must not masquerade as "no results".
-      throw PhubException('搜索超时，请重试或切换网络');
-    }
-    if (lastError != null && !fetchedAnyPage) throw lastError;
+    if (lastError != null) throw lastError;
     return [];
   }
 
@@ -4156,16 +4145,16 @@ class GenericSiteApi {
     int page,
   ) {
     final p = page < 1 ? 1 : page;
+    final segment = enc.replaceAll('+', '%20');
     switch (site.parserId ?? site.id) {
       case 'xnxx':
         return [
-          (b) => '$b/search/$enc${p > 1 ? '/$p' : ''}',
-          (b) => '$b/?k=$enc',
+          (b) => '$b/search/$segment${p > 1 ? '/${p - 1}' : ''}',
         ];
       case 'xhamster':
-        return [(b) => '$b/search/$enc${p > 1 ? '?page=$p' : ''}'];
+        return [(b) => '$b/search/$segment${p > 1 ? '?page=$p' : ''}'];
       case 'eporner':
-        return [(b) => '$b/search/$enc/${p > 1 ? '$p/' : ''}'];
+        return [(b) => '$b/search/$segment/${p > 1 ? '$p/' : ''}'];
       case 'freeporn':
         return [
           (b) => '$b/search/$enc?page=$p',
@@ -4174,7 +4163,7 @@ class GenericSiteApi {
       case 'spankbang':
         return [(b) => '$b/s/$enc/${p > 1 ? '$p/' : ''}'];
       case 'jable':
-        return [(b) => '$b/search/$enc/${p > 1 ? '$p/' : ''}'];
+        return [(b) => '$b/search/$segment/${p > 1 ? '$p/' : ''}'];
       case 'missav':
         return [(b) => '$b/search/$enc?page=$p'];
       case 'youporn':
@@ -4216,14 +4205,11 @@ class GenericSiteApi {
       case 'md91':
         // 2026-11 实证：GET /index.php/vod/search/page/{p}/wd/{enc}.html
         // 直接返回完整结果流（页面表单是 POST，但 GET 同效且可翻页）。
-        return [(b) => '$b/index.php/vod/search/page/$p/wd/$enc.html'];
-      case 'qinav':
-        // 2026-11 实证：GET /?module=tags&action=keyword&keyword={enc} 直接
-        // 出 /video/{id}.html 结果流（站内表单为 POST，GET 同效；无分页）。
-        return [(b) => '$b/?module=tags&action=keyword&keyword=$enc'];
+        return [(b) => '$b/index.php/vod/search/page/$p/wd/$segment.html'];
       case 'ro85':
-        // KVS 搜索：/search/{enc}/{p}/（结果卡与列表同款 div.item）。
-        return [(b) => '$b/search/$enc/${p > 1 ? '$p/' : ''}'];
+        // KVS search paginates using both offsets. /search/{q}/2/ is a 404.
+        final suffix = p > 1 ? '?from_videos=$p&from_albums=$p' : '';
+        return [(b) => '$b/search/$segment/$suffix'];
       case 'papalah':
         // 2026-11 实证：/?q={enc}&page=N（结果页有 ?&q=&page= 分页）。
         return [(b) => '$b/?q=$enc${p > 1 ? '&page=$p' : ''}'];
@@ -4260,10 +4246,7 @@ class GenericSiteApi {
         // 没有任何 /o.php 卡，通用解析抓不到）；/search/{enc}/1.html 也已
         // 404。关键词按 分类页处理：/categories/{enc}/1.html（未知关键词
         // 由站点回跳首页卡流兜底）。
-        return [
-          (b) => '$b/categories/$enc/1.html',
-          (b) => '$b/',
-        ];
+        return [(b) => '$b/categories/$segment/$p.html'];
       default:
         return [
           (b) => '$b/search?q=$enc&page=$p',
@@ -4277,13 +4260,22 @@ class GenericSiteApi {
   List<VideoItem> _parseLiveJson(
       String raw, String base, Set<String> seen, SiteDef site,
       {String? tagId}) {
-    final out = <VideoItem>[];
     dynamic decoded;
     try {
       decoded = jsonDecode(raw);
     } catch (_) {
-      return out;
+      return [];
     }
+    return _parseLiveModels(decoded, base, seen, site, tagId: tagId);
+  }
+
+  List<VideoItem> _parseLiveModels(
+    dynamic decoded, String base, Set<String> seen, SiteDef site, {
+    String? tagId,
+    bool search = false,
+  }) {
+    final out = <VideoItem>[];
+    final limit = search ? 200 : 80;
 
     String? stringValue(Map<String, dynamic> map, List<String> keys) {
       for (final key in keys) {
@@ -4370,7 +4362,7 @@ class GenericSiteApi {
     }
 
     bool matchesChaturbateCategory(Map<String, dynamic> map) {
-      if (!site.isChaturbate) return true;
+      if (!site.isChaturbate || search) return true;
       final requested = tagId ?? 'female';
       final gender = (map['gender'] ?? map['broadcast_gender'] ?? '')
           .toString()
@@ -4435,11 +4427,11 @@ class GenericSiteApi {
     }
 
     void visit(dynamic node) {
-      if (out.length >= 80) return;
+      if (out.length >= limit) return;
       if (node is List) {
         for (final child in node) {
           visit(child);
-          if (out.length >= 80) break;
+          if (out.length >= limit) break;
         }
         return;
       }
@@ -4468,6 +4460,10 @@ class GenericSiteApi {
 
       if (username != null &&
           _reUsername.hasMatch(username)) {
+        if (trueValue(map['has_password'] ?? map['hasPassword']) ||
+            (search && trueValue(map['isRecommended']))) {
+          return;
+        }
         if (!matchesChaturbateCategory(map)) return;
         final online = map['is_online'] ?? map['isOnline'] ?? map['online'];
         final isLive = map['isLive'] ?? map['is_live'];
@@ -4590,6 +4586,7 @@ class GenericSiteApi {
         return;
       }
 
+      if (search) return; // Only direct room records from the search array.
       for (final value in map.values) {
         if (value is Map || value is List) visit(value);
       }

@@ -34,6 +34,7 @@ Widget? savedVideoPlayer(SavedVideo entry, LayoutSettings layout) {
       site: site,
       initialItems: [entry.item],
       autoStart: true,
+      initialItemsOnly: true,
     );
   }
   return SearchFeedScreen(

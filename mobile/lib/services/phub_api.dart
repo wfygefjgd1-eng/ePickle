@@ -11,6 +11,7 @@ import '../utils/http_client.dart';
 import '../utils/http_headers.dart';
 import 'mirror_ranker.dart';
 import 'scrape_exception.dart';
+import 'search_match.dart';
 import 'source_catalog.dart';
 
 export 'scrape_exception.dart';
@@ -207,7 +208,7 @@ class PhubApi {
     }
   }
 
-  Future<String> _getHtml(String url) async {
+  Future<String> _getHtml(String url, {bool endOn404 = false}) async {
     // 手动换域名：发往 PH 家域名的请求先改写到用户钉住的域名。未钉域名时
     // rewritten 与 url 相同，以下行为完全不变。
     final rewritten = _rewriteBase(url);
@@ -243,7 +244,7 @@ class PhubApi {
       final watch = Stopwatch()..start();
       final String html;
       try {
-        html = await _getHtmlOnce(attemptUrl);
+        html = await _getHtmlOnce(attemptUrl, endOn404: endOn404);
       } catch (e) {
         if (e is DioException && CancelToken.isCancel(e)) {
           rethrow;
@@ -285,7 +286,7 @@ class PhubApi {
 
   /// Single-mirror fetch with a 10s budget; on timeout it cancels the
   /// underlying request AND flags the proxy cache suspect (it may be stale).
-  Future<String> _getHtmlOnce(String url) async {
+  Future<String> _getHtmlOnce(String url, {required bool endOn404}) async {
     final token = CancelToken();
     // Cascade the instance-level cancel (page exit / tab switch) into this
     // per-request token.
@@ -318,6 +319,7 @@ class PhubApi {
       throw PhubException('访问被拒绝 ($status)，请检查网络环境');
     }
     if (status == 404) {
+      if (endOn404) return '';
       throw PhubException('页面不存在 (404)');
     }
     if (status == 408) throw PhubException('源站请求超时 (408)');
@@ -506,12 +508,26 @@ class PhubApi {
     return results;
   }
 
+  static final _searchList = RegExp(
+    r'''<ul\b[^>]*\bid=["']videoListSearchResults["']''',
+    caseSensitive: false,
+  );
+
   Future<List<VideoItem>> search(String query, {int page = 1}) async {
     final q = Uri.encodeQueryComponent(query.trim());
     if (q.isEmpty) return [];
     final url = 'https://www.pornhub.com/video/search?search=$q&page=$page';
-    final html = await _getHtml(url);
-    return _parseVideoListHtml(html, <String>{});
+    final html = await _getHtml(url, endOn404: page > 1);
+    if (html.isEmpty) return [];
+    // Suggested videos and navigation can contain the same viewkey links.
+    // The results list itself sometimes falls back to popular content.
+    final marker = _searchList.firstMatch(html);
+    final end = marker == null ? -1 : html.indexOf('</ul>', marker.end);
+    final body = marker != null && end >= 0
+        ? html.substring(marker.start, end + 5)
+        : html;
+    final items = _parseVideoListHtml(body, <String>{});
+    return SearchMatch(query).order(items, literalOnly: true);
   }
 
   Future<VideoDetail> getVideoDetail(String url) async {

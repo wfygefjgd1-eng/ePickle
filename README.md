@@ -4,7 +4,7 @@
 
 ## 版本
 
-当前源码：`mobile/pubspec.yaml` → 以 `version` 字段为准（应用名 **ePickle**）。  
+移动端应用名为 **GaN**，版本以 [mobile/pubspec.yaml](mobile/pubspec.yaml) 的 `version` 字段为准。
 
 **发布说明 / 版本对照：** 见 [CHANGELOG.md](./CHANGELOG.md)
 
@@ -18,7 +18,11 @@ python phub_gui_v2.py
 ```
 
 ### Mobile (Flutter)
-跨平台移动端，Android / iOS 双端支持。
+GaN 支持 Android 和 iOS，详见 [移动端发布说明](docs/releases/v2.8.82.md)。
+
+- 在首页搜索所有启用的点播和直播平台。中文站点保留原词，其他站点按需翻译。站点访问限制和房间状态会影响结果。
+- 首页「历史记录」和「喜欢」入口可在「设置 → 外观与布局」中隐藏。两份列表也可通过「设置 → 隐私」访问。点击标题播放后，返回会保留原列表。
+- 仅记录点播历史，最多 100 条。点播和直播均可点爱心加入喜欢。记录保存在本机，缺少中文的点播标题会按需提交给现有的 Google 翻译服务。
 
 ```bash
 cd mobile
@@ -56,7 +60,7 @@ flutter build ios --release
 ## 功能
 
 - 推荐列表 / 热门 / 亚洲分类浏览
-- 中文搜索（自动转英文）
+- 中文搜索，移动端按平台选择原词或译词
 - HLS 多清晰度播放
 - 标题批量翻译（Google 免费接口）
 - 下载管理

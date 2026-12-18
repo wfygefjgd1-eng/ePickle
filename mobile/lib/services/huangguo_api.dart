@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:math';
 
 import 'package:dio/dio.dart';
+import 'package:html/parser.dart' as html_parser;
 
 import '../models/video_item.dart';
 import '../utils/http_client.dart';
@@ -11,6 +12,7 @@ import 'app_settings.dart';
 import 'mirror_ranker.dart';
 import 'scrape_exception.dart';
 import 'short_drama_api.dart';
+import 'search_match.dart';
 import 'source_catalog.dart';
 
 /// huangguoai.com (黄果短剧) — 内置规则适配器。
@@ -234,20 +236,36 @@ class HuangGuoApi implements ShortDramaApi {
   }
 
   /// Site search（中文关键词原样保留）。
+  static final _chineseTopic = RegExp(r'^[\u3400-\u9fff]+$');
+
   @override
   Future<List<VideoItem>> search(String query, {int page = 1}) async {
     final q = Uri.encodeComponent(query.trim());
     if (q.isEmpty) return [];
-    final url = '$base/search/video/$q/';
-    try {
-      final html = await _getHtml(url);
-      return _parseList(html, <String>{});
-    } catch (e) {
-      if (e is DioException && CancelToken.isCancel(e)) rethrow;
-      final alt = '$base/search/?keyword=$q';
-      final html = await _getHtml(alt);
-      return _parseList(html, <String>{});
+    final suffix = page > 1 ? '$page/' : '';
+    final html = await _getHtml('$base/search/video/$q/$suffix');
+    final document = html_parser.parse(html);
+    if (document.querySelector(
+          '.hg-search-empty-wrap, .hg-search-empty__title',
+        ) !=
+        null) {
+      return [];
     }
+    // Suggestions precede the results and a separate guess block is
+    // rendered when there are no hits, both using the same drama cards.
+    final results = document.querySelector('.hg-search-results');
+    if (results == null && html.contains('hg-search-')) {
+      throw PhubException('黄果搜索结果结构不匹配');
+    }
+    final list = _parseList(results?.outerHtml ?? html, <String>{});
+    final term = SearchMatch(query);
+    // Chinese topics can be indexed by synopsis or character names. For
+    // other input the server sometimes returns the same promoted drama
+    // inside the results grid, even for random strings. Require title proof.
+    if (results == null || !_chineseTopic.hasMatch(query.trim())) {
+      return list.where((item) => term.matches(item.title)).toList();
+    }
+    return term.order(list);
   }
 
   List<VideoItem> _parseList(String html, Set<String> seen) {

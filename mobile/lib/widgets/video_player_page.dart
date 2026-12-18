@@ -13,6 +13,7 @@ import '../utils/http_headers.dart';
 import '../utils/playback_helpers.dart';
 import 'forward_45_icon.dart';
 import 'stripchat_live_view.dart';
+import 'video_like_button.dart';
 
 class VideoPlayerPage extends StatefulWidget {
   const VideoPlayerPage({
@@ -29,6 +30,9 @@ class VideoPlayerPage extends StatefulWidget {
     required this.totalTime,
     required this.titleText,
     required this.speedLabel,
+    this.siteId,
+    this.onBrowserPlaying,
+    this.onLiveFailure,
     this.browserLiveUrl,
     this.browserIsStripchat = false,
     this.isLive = false,
@@ -57,6 +61,9 @@ class VideoPlayerPage extends StatefulWidget {
   final ValueNotifier<String> totalTime;
   final String titleText;
   final ValueNotifier<String> speedLabel;
+  final String? siteId;
+  final VoidCallback? onBrowserPlaying;
+  final ValueChanged<String>? onLiveFailure;
   final String? browserLiveUrl;
   final bool browserIsStripchat;
   final bool isLive;
@@ -259,6 +266,11 @@ class _VideoPlayerPageState extends State<VideoPlayerPage> {
                 roomUrl: browserLiveUrl,
                 muted: widget.muted,
                 stripchatMode: widget.browserIsStripchat,
+                coverUrl: widget.items
+                    .elementAtOrNull(widget.currentIndex)
+                    ?.thumb,
+                onPlaying: widget.onBrowserPlaying,
+                onFailure: widget.onLiveFailure,
               ),
             ),
             if (widget.livePaused)
@@ -320,6 +332,7 @@ class _VideoPlayerPageState extends State<VideoPlayerPage> {
     final thumb = (i >= 0 && i < widget.items.length)
         ? widget.items[i].thumb
         : null;
+    if (widget.browserIsStripchat) return LiveRoomCover(url: thumb);
     return Container(
       color: const Color(0xFF1A1A1A),
       child: Stack(
@@ -336,9 +349,7 @@ class _VideoPlayerPageState extends State<VideoPlayerPage> {
               errorWidget: (_, __, ___) => const SizedBox.shrink(),
             ),
           if (widget.pageLoading)
-            const Center(
-              child: CircularProgressIndicator(),
-            ),
+            const Center(child: CircularProgressIndicator()),
         ],
       ),
     );
@@ -364,6 +375,7 @@ class _VideoPlayerPageState extends State<VideoPlayerPage> {
           return _buildActivePlayer();
         }
         final thumb = widget.items[i].thumb;
+        if (widget.browserIsStripchat) return LiveRoomCover(url: thumb);
         return Container(
           color: const Color(0xFF1A1A1A),
           child: Stack(
@@ -380,9 +392,7 @@ class _VideoPlayerPageState extends State<VideoPlayerPage> {
                   errorWidget: (_, __, ___) => const SizedBox.shrink(),
                 ),
               if (i == widget.currentIndex && widget.pageLoading)
-                const Center(
-                  child: CircularProgressIndicator(),
-                ),
+                const Center(child: CircularProgressIndicator()),
             ],
           ),
         );
@@ -434,6 +444,15 @@ class _VideoPlayerPageState extends State<VideoPlayerPage> {
                 ),
               ),
             ),
+          ),
+        if (!widget.isLive &&
+            (!widget.immersive || _showExitButton) &&
+            widget.currentIndex >= 0 &&
+            widget.currentIndex < widget.items.length)
+          VideoLikeButton(
+            item: widget.items[widget.currentIndex],
+            siteId: widget.siteId,
+            immersive: widget.immersive,
           ),
         if (widget.immersive) ...[
           // 横屏：点击屏幕显示/隐藏控制栏
@@ -515,6 +534,25 @@ class _VideoPlayerPageState extends State<VideoPlayerPage> {
           ],
         ] else ...[
           _buildTopBar(showFullscreenButton: showFullscreenButton),
+          // A room opened from history may be offline and has no next page.
+          // Always keep an explicit way back, including during connection.
+          if (widget.isLive)
+            Positioned(
+              left: 0,
+              top: 0,
+              child: SafeArea(
+                child: IconButton(
+                  tooltip: '返回',
+                  onPressed: widget.onBack,
+                  icon: const Icon(
+                    Icons.arrow_back_ios_new_rounded,
+                    color: Colors.white70,
+                    size: 22,
+                    shadows: [Shadow(color: Colors.black54, blurRadius: 5)],
+                  ),
+                ),
+              ),
+            ),
           // 竖屏：设置按钮（上移到标题行，半透明，无背景）
           if (!widget.isLive)
             Positioned(
@@ -617,9 +655,9 @@ class _VideoPlayerPageState extends State<VideoPlayerPage> {
               ? widget.items[widget.currentIndex].title
               : '');
     return Positioned(
-      left: 10,
+      left: widget.isLive ? 48 : 10,
       right: showFullscreenButton ? 96 : 56,
-      top: 8,
+      top: widget.isLive ? 14 : 8,
       child: SafeArea(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,

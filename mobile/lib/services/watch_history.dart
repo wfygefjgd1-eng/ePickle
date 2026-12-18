@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -6,162 +7,327 @@ import 'package:path_provider/path_provider.dart';
 
 import '../models/video_item.dart';
 import '../utils/file_utils.dart';
+import 'source_catalog.dart';
 
-/// Local watch history (newest first). Survives app restarts.
-///
-/// Stored as a JSON file under Application Support (NOT UserDefaults):
-/// - sensitive browsing history is kept out of iCloud backups (the file is
-///   marked excluded-from-backup on iOS);
-/// - the native privacy wipe clears Application Support together with the
-///   rest of the app data.
-class WatchHistory extends ChangeNotifier {
-  static const _kFileName = 'watch_history_v1.json';
-  static const maxItems = 100;
+/// A title and a stable page reference. Never persist stream URLs, headers,
+/// thumbnails or a copy of the player's detail response.
+class SavedVideo {
+  SavedVideo(VideoItem video, {String? siteId, this.time})
+    : siteId = siteId ?? _legacySite(video.url)?.id,
+      item = VideoItem(
+        url: video.url.trim(),
+        title: video.title.trim(),
+        episode: video.episode,
+        episodeTotal: video.episodeTotal,
+      );
 
-  WatchHistory({Future<Directory> Function()? supportDirectory})
-      : _supportDirectory = supportDirectory ?? getApplicationSupportDirectory;
+  final VideoItem item;
+  final String? siteId;
+  // Versions before 2.8.81 stored no date. Never invent one on upgrade.
+  final DateTime? time;
 
-  final Future<Directory> Function() _supportDirectory;
-  Future<void>? _loading;
-  final List<VideoItem> _items = [];
-  bool _ready = false;
+  String get title => item.title.isEmpty ? '未命名视频' : item.title;
+  late final String key = keyFor(item, siteId);
 
-  Future<void>? _writing;
-  bool _dirty = false;
-  File? _file;
-
-  bool get ready => _ready;
-
-  Future<File> _historyFile() async {
-    final cached = _file;
-    if (cached != null) return cached;
-    final dir = await _supportDirectory();
-    final f = File('${dir.path}/$_kFileName');
-    _file = f;
-    return f;
+  static SiteDef? _legacySite(String url) {
+    final host = Uri.tryParse(url)?.host;
+    if (host == null || host.isEmpty) return null;
+    final video = SourceCatalog.videoSiteForHost(host);
+    if (video != null) return video;
+    for (final site in SourceCatalog.liveSites) {
+      for (final base in site.mirrors) {
+        final domain = Uri.tryParse(base)?.host;
+        if (domain != null && (host == domain || host.endsWith('.$domain'))) {
+          return site;
+        }
+      }
+    }
+    return null;
   }
 
+  static String keyFor(VideoItem item, String? siteId) {
+    final site = siteId ?? _legacySite(item.url)?.id;
+    final uri = Uri.tryParse(item.url.trim());
+    // Generic sites rotate between mirrors. Within the same provider a path
+    // still denotes the same video. Keep different episodes and sites apart.
+    final view = item.viewkey;
+    final id =
+        site != null &&
+            uri != null &&
+            uri.hasAuthority &&
+            (item.episode != null || view == item.url)
+        ? '${uri.path}${uri.hasQuery ? '?${uri.query}' : ''}${item.episode == null ? '' : '#ep${item.episode}'}'
+        : view;
+    return '${site ?? ''}\u0000$id';
+  }
+
+  factory SavedVideo.fromJson(Map data) {
+    String? string(String key) =>
+        data[key] is String ? (data[key] as String).trim() : null;
+    final url = string('url');
+    if (url == null || url.isEmpty) {
+      throw const FormatException('Missing video');
+    }
+    final timestamp = data['time'];
+    return SavedVideo(
+      VideoItem(
+        url: url,
+        title: string('title') ?? '',
+        episode: data['episode'] is int ? data['episode'] : null,
+        episodeTotal: data['episodeTotal'] is int ? data['episodeTotal'] : null,
+      ),
+      siteId: string('siteId'),
+      time: timestamp is int && timestamp > 0 && timestamp <= 8640000000000000
+          ? DateTime.fromMillisecondsSinceEpoch(timestamp, isUtc: true)
+          : null,
+    );
+  }
+
+  Map<String, Object?> toJson() => {
+    'url': item.url,
+    'title': item.title,
+    if (siteId != null) 'siteId': siteId,
+    if (time != null) 'time': time!.millisecondsSinceEpoch,
+    if (item.episode != null) 'episode': item.episode,
+    if (item.episodeTotal != null) 'episodeTotal': item.episodeTotal,
+  };
+}
+
+/// The current playback session owns the exit timestamp. A retiring route
+/// cannot move its video ahead of one played by a newer route.
+class WatchSession {
+  WatchSession(this._history);
+  final WatchHistory _history;
+  final Object _owner = Object();
+  bool _playing = false;
+  String? _lastPlayed;
+
+  void started(VideoItem item, {String? siteId, String? title}) {
+    _playing = true;
+    _lastPlayed = SavedVideo.keyFor(item, siteId);
+    final label = title?.trim();
+    // Episode titles carry the number. A detail page sometimes returns the
+    // series name alone, or the page URL when it cannot find a title.
+    final useDetail =
+        label != null &&
+        label.isNotEmpty &&
+        !label.startsWith('https://') &&
+        !label.startsWith('http://') &&
+        (item.episode == null || item.title.trim().isEmpty);
+    unawaited(
+      _history.record(
+        useDetail ? item.copyWith(title: label) : item,
+        siteId: siteId,
+        owner: _owner,
+      ),
+    );
+  }
+
+  /// A retained WebView sends its first-frame event only once. Restoring a
+  /// different, still-loading room must not create a new history entry.
+  void resumed(VideoItem item, {String? siteId, String? title}) {
+    if (_playing || _lastPlayed != SavedVideo.keyFor(item, siteId)) return;
+    started(item, siteId: siteId, title: title);
+  }
+
+  void leaving() {
+    if (!_playing) return;
+    _playing = false;
+    unawaited(_history._touch(_owner));
+  }
+}
+
+/// Local, newest-first watch history and independent, uncapped likes.
+/// The v1 list stays readable. The files live in Application Support, outside
+/// preferences, and are excluded from iOS backups before atomic replacement.
+class WatchHistory extends ChangeNotifier {
+  WatchHistory({
+    Future<Directory> Function()? supportDirectory,
+    DateTime Function()? now,
+  }) : _supportDirectory = supportDirectory ?? getApplicationSupportDirectory,
+       _now = now ?? DateTime.now;
+
+  static const maxItems = 100;
+  static const _historyName = 'watch_history_v1.json';
+  static const _likesName = 'liked_videos_v1.json';
+
+  final Future<Directory> Function() _supportDirectory;
+  final DateTime Function() _now;
+  Directory? _directory;
+  Future<void>? _loading;
+  Future<void>? _writing;
+  final _dirty = <String>{};
+  final _items = <SavedVideo>[];
+  final _likes = <String, SavedVideo>{};
+  Object? _owner;
+  bool _ready = false;
+  bool _wiping = false;
+  bool get ready => _ready;
+  bool get wiping => _wiping;
+  List<SavedVideo> get items => List.unmodifiable(_items);
+  List<SavedVideo> get likes =>
+      List.unmodifiable(_likes.values.toList().reversed);
+  int get likeCount => _likes.length;
+
+  bool isLiked(VideoItem item, {String? siteId}) =>
+      _likes.containsKey(SavedVideo.keyFor(item, siteId));
+
+  Future<Directory> _dir() async => _directory ??= await _supportDirectory();
   Future<void> load() => _loading ??= _load();
+
+  Future<List<SavedVideo>> _read(Directory dir, String name) async {
+    final result = <String, SavedVideo>{};
+    try {
+      final file = File('${dir.path}/$name');
+      if (!await file.exists()) return [];
+      if (Platform.isIOS) await FileUtils.excludeFromBackup(file.path);
+      final decoded = jsonDecode(await file.readAsString());
+      if (decoded is! List) return [];
+      for (final row in decoded) {
+        if (row is! Map) continue;
+        try {
+          final video = SavedVideo.fromJson(row);
+          result.putIfAbsent(video.key, () => video);
+          if (name == _historyName && result.length == maxItems) break;
+        } on FormatException {
+          continue;
+        }
+      }
+    } on Exception {
+      // An unreadable file must not prevent loading the other list.
+    }
+    return result.values.toList();
+  }
 
   Future<void> _load() async {
     try {
-      final f = await _historyFile();
-      if (await f.exists()) {
-        if (Platform.isIOS) await FileUtils.excludeFromBackup(f.path);
-        final raw = await f.readAsString();
-        if (raw.isNotEmpty) {
-          // 顶层必须是 List：合法 JSON 但顶层是 Map（并发写坏/外部改写）
-          // 时强转会抛 TypeError 被外层吞掉，下一次 record() 就会用空列表
-          // 覆盖文件、把整份历史清掉。类型不符则按空列表处理（循环空转，
-          // 后续 _ready 流程照常走）。
-          final decoded = jsonDecode(raw);
-          final list = decoded is List ? decoded : const <dynamic>[];
-          for (final e in list) {
-            if (e is! Map) continue;
-            // One malformed entry must not discard the whole history:
-            // skip it and keep every valid item.
-            try {
-              final m = Map<String, dynamic>.from(e);
-              final url = m['url'] is String ? (m['url'] as String).trim() : '';
-              if (url.isEmpty) continue;
-              _items.add(VideoItem(
-                url: url,
-                title:
-                    m['title'] is String ? (m['title'] as String).trim() : '',
-                duration: m['duration'] is String
-                    ? (m['duration'] as String).trim()
-                    : '-',
-                thumb:
-                    m['thumb'] is String ? (m['thumb'] as String).trim() : null,
-                // 剧集信息缺省为 null：旧历史文件没有这两个键，向后兼容。
-                episode: m['episode'] is int ? m['episode'] as int : null,
-                episodeTotal:
-                    m['episodeTotal'] is int ? m['episodeTotal'] as int : null,
-              ));
-              if (_items.length >= maxItems) break;
-            } catch (_) {
-              continue;
-            }
-          }
-        }
+      final dir = await _dir();
+      final lists = await Future.wait([
+        _read(dir, _historyName),
+        _read(dir, _likesName),
+      ]);
+      if (_wiping) return;
+      _items.addAll(lists[0]);
+      for (final video in lists[1].reversed) {
+        _likes[video.key] = video;
       }
     } catch (_) {
-      // Missing/corrupt file or unavailable storage → start empty.
+      // Allow in-memory use if the device's private storage is unavailable.
+    } finally {
+      _ready = true;
+      if (!_wiping) notifyListeners();
     }
-    _ready = true;
-    notifyListeners();
   }
 
-  Future<void> record(VideoItem item) async {
-    final url = item.url.trim();
-    if (url.isEmpty) return;
+  Future<void> record(VideoItem item, {String? siteId, Object? owner}) async {
+    if (_wiping || item.url.trim().isEmpty) return;
+    final video = SavedVideo(item, siteId: siteId, time: _now());
     if (!_ready) await load();
-    final key = item.viewkey;
-    _items.removeWhere((e) => e.viewkey == key ||
-        (e.episode == item.episode && e.url.trim() == url));
-    _items.insert(
-      0,
-      VideoItem(
-        url: url,
-        title: item.title,
-        duration: item.duration,
-        thumb: item.thumb,
-        // 剧集标识必须透传：viewkey 对剧集是 '$url#ep$episode'，丢掉后
-        // 同一部剧的不同集在历史里坍缩成同一条。
-        episode: item.episode,
-        episodeTotal: item.episodeTotal,
-      ),
-    );
-    if (_items.length > maxItems) {
-      _items.removeRange(maxItems, _items.length);
-    }
+    if (_wiping) return;
+    _owner = owner;
+    final key = video.key;
+    _items.removeWhere((e) => e.key == key);
+    _items.insert(0, video);
+    if (_items.length > maxItems) _items.removeLast();
     notifyListeners();
-    await _persist();
+    await _persist(_historyName);
+  }
+
+  Future<void> _touch(Object owner) async {
+    if (_wiping || _loading == null) return;
+    if (!_ready) await load();
+    if (_wiping || !identical(owner, _owner) || _items.isEmpty) return;
+    final current = _items.first;
+    final now = _now();
+    if (current.time?.millisecondsSinceEpoch == now.millisecondsSinceEpoch) {
+      return;
+    }
+    _items[0] = SavedVideo(current.item, siteId: current.siteId, time: now);
+    // A route may be disposing while Flutter is walking the widget tree.
+    scheduleMicrotask(() {
+      if (!_wiping) notifyListeners();
+    });
+    await _persist(_historyName);
+  }
+
+  Future<void> toggleLike(VideoItem item, {String? siteId}) async {
+    if (_wiping || item.url.trim().isEmpty) return;
+    if (!_ready) await load();
+    if (_wiping) return;
+    final video = SavedVideo(item, siteId: siteId, time: _now());
+    if (_likes.remove(video.key) == null) _likes[video.key] = video;
+    notifyListeners();
+    await _persist(_likesName);
   }
 
   Future<void> clear() async {
     if (!_ready) await load();
-    if (_items.isNotEmpty) {
-      _items.clear();
-      notifyListeners();
-    }
-    await _persist();
+    if (_wiping) return;
+    _owner = null;
+    _items.clear();
+    if (_likes.isNotEmpty) _dirty.add(_likesName);
+    _likes.clear();
+    notifyListeners();
+    await _persist(_historyName);
   }
 
-  Future<void> _persist() {
-    _dirty = true;
+  /// Latch before any await. Late playback, backgrounding, and dispose events
+  /// must not recreate a file after the user confirms a full reset.
+  Future<void> wipeForExit() async {
+    _wiping = true;
+    _owner = null;
+    _items.clear();
+    _likes.clear();
+    _dirty.clear();
+    notifyListeners();
+    await _loading;
+    await _writing;
+    try {
+      final dir = await _dir();
+      for (final name in [_historyName, _likesName]) {
+        for (final suffix in ['', '.pending']) {
+          try {
+            await File('${dir.path}/$name$suffix').delete();
+          } on FileSystemException {
+            // Files need not exist. The native wipe also removes this directory.
+          }
+        }
+      }
+    } catch (_) {
+      // Continue with the native wipe even without path_provider.
+    }
+  }
+
+  Future<void> _persist(String name) {
+    _dirty.add(name);
     return _writing ??= _flush();
   }
 
   Future<void> _flush() async {
+    final retry = <String>{};
     try {
-      final file = await _historyFile();
-      final pending = File('${file.path}.pending');
-      do {
-        _dirty = false;
-        final data = _serialize();
-        await pending.writeAsString(jsonEncode(data), flush: true);
-        if (Platform.isIOS) await FileUtils.excludeFromBackup(pending.path);
-        await pending.rename(file.path);
-      } while (_dirty);
-    } on Exception {
-      // Storage can be unavailable. The next change retries the latest state.
+      final dir = await _dir();
+      while (_dirty.isNotEmpty && !_wiping) {
+        final name = _dirty.first;
+        _dirty.remove(name);
+        try {
+          final file = File('${dir.path}/$name');
+          final pending = File('${file.path}.pending');
+          final entries = name == _historyName ? _items : likes;
+          await pending.writeAsString(jsonEncode(entries), flush: true);
+          if (Platform.isIOS) await FileUtils.excludeFromBackup(pending.path);
+          await pending.rename(file.path);
+          retry.remove(name);
+        } on Exception {
+          // A failure in one file must not block the other or spin on retry.
+          retry.add(name);
+        }
+      }
+    } catch (_) {
+      // A later interaction will retry when storage becomes available.
     } finally {
+      if (!_wiping) _dirty.addAll(retry);
       _writing = null;
     }
-  }
-
-  List<Map<String, dynamic>> _serialize() {
-    return _items.map((e) {
-      final m = <String, dynamic>{
-        'url': e.url,
-        'title': e.title,
-        'duration': e.duration,
-        'thumb': e.thumb,
-      };
-      if (e.episode != null) m['episode'] = e.episode;
-      if (e.episodeTotal != null) m['episodeTotal'] = e.episodeTotal;
-      return m;
-    }).toList();
   }
 }

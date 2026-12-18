@@ -62,6 +62,14 @@ class VideoFeedScreen extends StatefulWidget {
 
 class VideoFeedScreenState extends State<VideoFeedScreen>
     with WidgetsBindingObserver, RouteAware {
+  late final WatchSession _watchSession;
+  String get _siteId =>
+      widget.site?.id ??
+      switch (widget.kind) {
+        VideoFeedKind.x => 'xvideos',
+        VideoFeedKind.zhong => 'mitao',
+        _ => 'pornhub',
+      };
   final List<VideoItem> _items = [];
   final Set<String> _seen = {};
   late final PageController _pageCtrl;
@@ -314,13 +322,8 @@ class VideoFeedScreenState extends State<VideoFeedScreen>
   @override
   void initState() {
     super.initState();
+    _watchSession = WatchSession(context.read<WatchHistory>());
     WidgetsBinding.instance.addObserver(this);
-    // Android 原生失败浮层的"跳过"按钮走 'skip' 方法回 Dart；不监听的话
-    // 按钮点了没有任何效果。
-    StripchatLiveView.setSkipHandler(this, _onNativeLiveSkip);
-    // 原生失败浮层的按钮被 IgnorePointer 挡住点不到，失败原因由原生推给
-    // Dart（onLiveFailed），由 Flutter 渲染重试/跳过按钮。
-    StripchatLiveView.setFailureHandler(this, _onNativeLiveFailed);
     _muted = context.read<AppSettings>().muted;
     final genericVideoSite =
         widget.site != null &&
@@ -438,16 +441,17 @@ class VideoFeedScreenState extends State<VideoFeedScreen>
 
   @override
   void didPushNext() {
+    _watchSession.leaving();
     _resumePlaybackOnRouteReturn =
-        (_controller?.value.isPlaying ?? false) || _pageLoading;
-    if (_browserLiveUrl != null) {
-      _resumePlaybackOnRouteReturn = true;
-    }
+        (_controller?.value.isPlaying ?? false) ||
+        _pageLoading ||
+        (_browserLiveUrl != null && !_livePaused);
     unawaited(pausePlayback(releasePlayers: false));
   }
 
   @override
   void didPopNext() {
+    _active = true;
     if (!_resumePlaybackOnRouteReturn || !mounted) return;
     _resumePlaybackOnRouteReturn = false;
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -456,19 +460,8 @@ class VideoFeedScreenState extends State<VideoFeedScreen>
   }
 
   void _recordWatch(VideoItem item) {
-    if (!mounted) return;
-    final detail = _currentDetail;
-    final watched = item.copyWith(
-      title: detail != null && detail.title.trim().isNotEmpty
-          ? detail.title.trim()
-          : item.title,
-      duration: detail != null && detail.durationSec > 0
-          ? detail.durationLabel
-          : item.duration,
-      thumb: detail?.thumb ?? item.thumb,
-    );
-    // History persistence must never interrupt playback startup.
-    unawaited(context.read<WatchHistory>().record(watched).catchError((_) {}));
+    if (!_canRun) return;
+    _watchSession.started(item, siteId: _siteId, title: _currentDetail?.title);
   }
 
   void _syncAutoRotateListening() {
@@ -525,8 +518,6 @@ class VideoFeedScreenState extends State<VideoFeedScreen>
   @override
   void dispose() {
     stopPlaybackImmediately();
-    StripchatLiveView.setSkipHandler(this, null);
-    StripchatLiveView.setFailureHandler(this, null);
     if (_items.isNotEmpty && widget.initialItems.isEmpty) {
       final idx = _currentIndex.clamp(0, _items.length - 1);
       FeedListCache.put(
@@ -573,6 +564,7 @@ class VideoFeedScreenState extends State<VideoFeedScreen>
   }
 
   void stopPlaybackImmediately({bool leavingScreen = true}) {
+    _watchSession.leaving();
     _active = false;
     if (leavingScreen) {
       _appInForeground = false;
@@ -748,9 +740,12 @@ class VideoFeedScreenState extends State<VideoFeedScreen>
         state == AppLifecycleState.inactive ||
         state == AppLifecycleState.hidden) {
       if (!_appInForeground) return;
+      _watchSession.leaving();
       _appInForeground = false;
       _resumePlaybackOnForeground =
-          (_controller?.value.isPlaying ?? false) || _pageLoading;
+          (_controller?.value.isPlaying ?? false) ||
+          _pageLoading ||
+          (_browserLiveUrl != null && !_livePaused);
       _lifecycleEpoch++;
       _loadSeq++;
       _autoRotate?.listening = false;
@@ -762,7 +757,6 @@ class VideoFeedScreenState extends State<VideoFeedScreen>
       }
       if (_browserLiveUrl != null) {
         unawaited(StripchatLiveView.pauseLive());
-        _livePaused = false;
       }
       WakelockPlus.disable();
       // iOS freezes progress in background — never treat as stall on return.
@@ -831,6 +825,13 @@ class VideoFeedScreenState extends State<VideoFeedScreen>
     _syncAutoRotateListening();
     if (_browserLiveUrl != null) {
       unawaited(StripchatLiveView.resumeLive());
+      if (_items.isNotEmpty) {
+        _watchSession.resumed(
+          _items[_currentIndex],
+          siteId: _siteId,
+          title: _currentDetail?.title,
+        );
+      }
       if (_livePaused && mounted) {
         setState(() => _livePaused = false);
       } else {
@@ -855,7 +856,16 @@ class VideoFeedScreenState extends State<VideoFeedScreen>
       final c = _controller!;
       unawaited(c.setVolume(_muted ? 0 : 1).catchError((_) {}));
       PlaybackSolo.enforceSolo(c);
-      unawaited(c.play().catchError((_) {}));
+      unawaited(
+        c
+            .play()
+            .then((_) {
+              if (_canRun && identical(c, _controller) && _items.isNotEmpty) {
+                _recordWatch(_items[_currentIndex]);
+              }
+            })
+            .catchError((_) {}),
+      );
       _startProgressTimer();
       _restartPreloading();
       WakelockPlus.enable();
@@ -896,7 +906,6 @@ class VideoFeedScreenState extends State<VideoFeedScreen>
     }
     if (hadBrowserLive) {
       await StripchatLiveView.pauseLive();
-      _livePaused = false;
     }
     WakelockPlus.disable();
     if (releasePlayers) {
@@ -1016,7 +1025,8 @@ class VideoFeedScreenState extends State<VideoFeedScreen>
   Future<VideoDetail> _fetchDetail(String url) {
     // Prefer host-based adapters when FreePorn (or other directories) link out.
     final host = Uri.tryParse(url)?.host ?? '';
-    bool matchesHost(String domain) => host == domain || host.endsWith('.$domain');
+    bool matchesHost(String domain) =>
+        host == domain || host.endsWith('.$domain');
     if (widget.site?.id == 'huangguo' || host.contains('huangguoai')) {
       return context.read<HuangGuoApi>().getVideoDetail(url);
     }
@@ -1228,19 +1238,21 @@ class VideoFeedScreenState extends State<VideoFeedScreen>
       return Future.value(prewarmed);
     }
     late final Future<VideoDetail> future;
-    future = _fetchDetail(url).then((detail) {
-      if (mounted &&
-          identical(_inflightDetails[index], future) &&
-          index < _items.length &&
-          _items[index].url == url) {
-        _detailCache[index] = detail;
-      }
-      return detail;
-    }).whenComplete(() {
-      if (identical(_inflightDetails[index], future)) {
-        _inflightDetails.remove(index);
-      }
-    });
+    future = _fetchDetail(url)
+        .then((detail) {
+          if (mounted &&
+              identical(_inflightDetails[index], future) &&
+              index < _items.length &&
+              _items[index].url == url) {
+            _detailCache[index] = detail;
+          }
+          return detail;
+        })
+        .whenComplete(() {
+          if (identical(_inflightDetails[index], future)) {
+            _inflightDetails.remove(index);
+          }
+        });
     _inflightDetails[index] = future;
     return future;
   }
@@ -1267,7 +1279,8 @@ class VideoFeedScreenState extends State<VideoFeedScreen>
       if (fresh.streams.isNotEmpty &&
           !fresh.countryBlocked &&
           !fresh.unavailable) {
-        if (mounted && index < _items.length &&
+        if (mounted &&
+            index < _items.length &&
             _items[index].viewkey == item.viewkey) {
           _detailCache[index] = fresh;
         }
@@ -1286,7 +1299,9 @@ class VideoFeedScreenState extends State<VideoFeedScreen>
     // Allow prefetch before startPlaying() flips _active: the whole point is
     // warming the detail cache while the first frame is still building. Only
     // a detached widget or a backgrounded app cancels it.
-    if (!mounted || !_appInForeground) return;
+    if (!mounted || !_appInForeground || widget.site?.isStripchat == true) {
+      return;
+    }
     if (index < 0 || index >= _items.length) return;
     if (_detailCache.containsKey(index)) return;
     try {
@@ -1438,9 +1453,8 @@ class VideoFeedScreenState extends State<VideoFeedScreen>
         : null;
 
     if (widget.site?.isStripchat == true) {
-      _disposePreload();
-      await _disposeController();
-      if (seq != _loadSeq || !_canRun || !mounted) return;
+      // The browser path already releases all native decoders. Do not wait
+      // for a redundant disposal before creating the room view.
       final sourceUri = Uri.tryParse(item.url);
       final roomSegments =
           sourceUri?.pathSegments
@@ -2010,7 +2024,6 @@ class VideoFeedScreenState extends State<VideoFeedScreen>
     _sliderValue.value = 0;
     _currentTime.value = live ? 'LIVE' : '0:00';
     setState(() => _pageLoading = false);
-    _recordWatch(item);
     WakelockPlus.enable();
     if (live || stripchat) {
       _startLiveWatchdog();
@@ -2025,7 +2038,13 @@ class VideoFeedScreenState extends State<VideoFeedScreen>
     try {
       if (_livePaused) {
         await StripchatLiveView.resumeLive();
-        if (mounted) setState(() => _livePaused = false);
+        if (!_canRun || _browserLiveUrl == null) return;
+        _watchSession.resumed(
+          _items[_currentIndex],
+          siteId: _siteId,
+          title: _currentDetail?.title,
+        );
+        setState(() => _livePaused = false);
         // 复播后重新点亮屏幕常亮（暂停时已释放），与控制器播放路径一致。
         WakelockPlus.enable();
       } else {
@@ -2083,19 +2102,15 @@ class VideoFeedScreenState extends State<VideoFeedScreen>
     );
   }
 
-  /// 原生浮层"跳过"按钮 / 连接超时 / 失败信号共用：直接切下一条，不计
-  /// 失败次数、不设上限（自动切换的节奏由原生侧保证：连接计时 ≥6 秒才
-  /// 触发，失败信号来自逐房间探测）。
-  void _onNativeLiveSkip() {
-    if (!mounted || !_canRun || _browserLiveUrl == null) return;
-    _autoAdvanceLive();
-  }
-
-  /// 原生 WebView 失败（下播/私密/群组/断流/超时）：不再渲染重试/跳过
-  /// 页面，直接自动切下一个直播间（内容随页销毁，与手动下滑同链路）。
+  /// A standalone history entry has no next room. Keep Back available and
+  /// report the failure rather than switching to an unrelated feed.
   void _onNativeLiveFailed(String message) {
     if (!mounted || !_canRun || _browserLiveUrl == null) return;
     debugPrint('ePickle live auto-skip: $message');
+    if (_items.length < 2) {
+      PlaybackHelpers.toast(context, message);
+      return;
+    }
     _autoAdvanceLive();
   }
 
@@ -2325,6 +2340,7 @@ class VideoFeedScreenState extends State<VideoFeedScreen>
   void _onPageChanged(int page) {
     if (_resyncingPage) return;
     if (page == _currentIndex) return;
+    _watchSession.leaving();
     if (_browserLiveUrl != null) {
       _liveWatchdog?.cancel();
       _liveWatchdog = null;
@@ -2646,9 +2662,7 @@ class VideoFeedScreenState extends State<VideoFeedScreen>
     if (_loading) {
       return const Scaffold(
         backgroundColor: Colors.black,
-        body: Center(
-          child: CircularProgressIndicator(),
-        ),
+        body: Center(child: CircularProgressIndicator()),
       );
     }
     if (_items.isEmpty) {
@@ -2766,8 +2780,16 @@ class VideoFeedScreenState extends State<VideoFeedScreen>
               totalTime: _totalTime,
               titleText: _titleText,
               speedLabel: _speedLabel,
+              siteId: _siteId,
+              onLiveFailure: _onNativeLiveFailed,
+              onBrowserPlaying: () {
+                if (_browserLiveUrl != null && _items.isNotEmpty) {
+                  _recordWatch(_items[_currentIndex]);
+                }
+              },
               browserLiveUrl: _browserLiveUrl,
-              browserIsStripchat: _browserIsStripchat,
+              browserIsStripchat:
+                  widget.site?.isStripchat == true || _browserIsStripchat,
               isLive: widget.site?.kind == SiteKind.live,
               livePaused: _livePaused,
               onPageChanged: _onPageChanged,

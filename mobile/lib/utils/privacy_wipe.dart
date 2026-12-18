@@ -1,8 +1,39 @@
+import 'package:flutter/painting.dart';
 import 'package:flutter/services.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../services/feed_detail_cache.dart';
+import '../services/feed_list_cache.dart';
+import '../services/mirror_ranker.dart';
+import '../services/watch_history.dart';
 
 /// Native privacy wipe: clears WebView data, cookies, cache, prefs, keychain.
 class PrivacyWipe {
   static const _channel = MethodChannel('privacy_browser/engine');
+
+  /// Only called after the destructive-action confirmation. Latch both
+  /// writers first, then drain them before deleting any application data.
+  static Future<void> clearAndExit(WatchHistory history) async {
+    if (history.wiping) return;
+    await Future.wait([
+      history.wipeForExit(),
+      MirrorRanker.instance.stopForWipe(),
+    ]);
+    try {
+      await (await SharedPreferences.getInstance()).clear();
+    } catch (_) {
+      // The native wipe handles preferences even when the plugin is unavailable.
+    }
+    // Both native wipes delete the full cache and DB directories. Do not
+    // initialize a cache database here just to delete it again on exit.
+    FeedDetailCache.clearAll();
+    FeedListCache.clearAll();
+    PaintingBinding.instance.imageCache
+      ..clear()
+      ..clearLiveImages();
+    await nuclearWipe();
+    await exitApp();
+  }
 
   static Future<void> nuclearWipe() async {
     try {

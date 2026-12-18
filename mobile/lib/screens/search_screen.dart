@@ -254,15 +254,7 @@ class _SearchScreenState extends State<SearchScreen> {
     if (_navLock) return;
     final items = _results[site.id] ?? [];
     if (index < 0 || index >= items.length) return;
-    final source = site.isLangmeiParser
-        ? SearchSource.langmei
-        : switch (site.id) {
-            'xvideos' => SearchSource.x,
-            'mitao' => SearchSource.zhong,
-            'pornhub' => SearchSource.ph,
-            'huangguo' => SearchSource.huangguo,
-            _ => SearchSource.generic,
-          };
+    final source = SearchSource.forSite(site);
     _navLock = true;
     try {
       await Navigator.of(context).push(
@@ -272,14 +264,8 @@ class _SearchScreenState extends State<SearchScreen> {
             source: source,
             initialIndex: index,
             title: site.name,
-            // Generic sites need the real SiteDef so detail resolution keeps the
-            // site-specific parser branches AND mirror failover (instead of
-            // degrading to a synthetic custom-site detail query). Langmei 系
-            // 详情解析同样需要站点配置（域名/AES 密钥）。
-            site:
-                source == SearchSource.generic || source == SearchSource.langmei
-                ? site
-                : null,
+            // Keep the exact provider for history, likes and custom parsers.
+            site: site,
             onLoadMore: () async {
               final before = (_results[site.id] ?? []).length;
               await _loadMore(site);

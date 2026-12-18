@@ -182,6 +182,16 @@ class MainActivity : FlutterActivity() {
         MethodChannel(messenger, channelPrivacy).setMethodCallHandler { call, result ->
             when (call.method) {
                 "nuclearWipe" -> {
+                    // The OS stops this app and clears its own sandbox. Keep
+                    // the manual fallback for devices that reject the request.
+                    val accepted = try {
+                        val manager = getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
+                        manager.clearApplicationUserData()
+                    } catch (_: Exception) { false }
+                    if (accepted) {
+                        result.success(null)
+                        return@setMethodCallHandler
+                    }
                     // Recursive deletes over app_webview/cache/files plus a
                     // synchronous prefs commit can take seconds on slow
                     // storage — never block the platform (main) thread.
@@ -245,7 +255,8 @@ class MainActivity : FlutterActivity() {
                     val muted = params?.get("muted") as? Boolean ?: true
                     val stripchatMode = params?.get("stripchatMode") as? Boolean ?: true
                     var created: StripchatLiveView? = null
-                    val view = StripchatLiveView(context, url, muted, stripchatMode) {
+                    val playbackId = (params?.get("playbackId") as? Number)?.toInt() ?: viewId
+                    val view = StripchatLiveView(context, url, muted, stripchatMode, playbackId) {
                         // Release the strong Activity-side reference once
                         // Flutter disposes the view; otherwise the destroyed
                         // view (and its WebView) is pinned until the
@@ -472,25 +483,11 @@ class MainActivity : FlutterActivity() {
             CookieManager.getInstance().removeAllCookies(null)
             CookieManager.getInstance().flush()
         } catch (_: Exception) {}
-        // Preserve the mirror-speed ranking across the wipe: it holds only
-        // latency stats (no browsing/cookie/user data) and should survive
-        // cleanup. Snapshot its keys, drop the per-process cache, delete the
-        // prefs files, then restore just those keys.
-        val rankingPrefsName = "FlutterSharedPreferences"
-        val survivingRanking = mutableMapOf<String, String>()
+        // Clear the live instance too. A later preferences commit must not
+        // recreate the old values after deleting the XML files.
         try {
-            val p = getSharedPreferences(rankingPrefsName, Context.MODE_PRIVATE)
-            for ((k, v) in p.all) {
-                if (k.startsWith("flutter.mirror_rank_v1_") && v != null) {
-                    survivingRanking[k] = v.toString()
-                }
-            }
-            // Clearing the *instance the plugin holds* matters: deleting only
-            // the XML files leaves the in-memory map intact, and the next
-            // put() from Dart rewrites the entire old map — resurrecting
-            // every wiped preference. commit() forces the wipe through
-            // before the dirs below are deleted.
-            p.edit().clear().commit()
+            getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE)
+                .edit().clear().commit()
         } catch (_: Exception) {}
         val dataDir = applicationInfo.dataDir
         File(dataDir, "app_webview").deleteRecursively()
@@ -499,16 +496,8 @@ class MainActivity : FlutterActivity() {
         File(dataDir, "shared_prefs").listFiles()?.forEach { it.delete() }
         cacheDir.deleteRecursively()
         databaseList().forEach { deleteDatabase(it) }
-        if (survivingRanking.isNotEmpty()) {
-            try {
-                getSharedPreferences(rankingPrefsName, Context.MODE_PRIVATE)
-                    .edit()
-                    .apply {
-                        for ((k, v) in survivingRanking) putString(k, v)
-                        commit()
-                    }
-            } catch (_: Exception) {}
-        }
+        File(dataDir, "app_flutter").deleteRecursively()
+        File(dataDir, "no_backup").deleteRecursively()
     }
 
     override fun onDestroy() {
@@ -749,22 +738,19 @@ class StripchatLiveView(
     private val roomUrl: String,
     private var muted: Boolean,
     private val isStripchat: Boolean,
+    private val playbackId: Int,
     private val onDisposed: (() -> Unit)? = null
 ) : PlatformView {
     private val root = android.widget.FrameLayout(context)
     private val webView: WebView = WebView(context)
-    private val overlay = android.widget.FrameLayout(context)
-    private val statusLabel = android.widget.TextView(context)
-    private val speedLabel = android.widget.TextView(context)
-    private val spinner = android.widget.ProgressBar(context)
-    // 失败态不再渲染任何提示页面：原生失败后通过 onLiveFailed 把原因推
-    // 给 Dart，Dart 动画滑到下一个直播间（本视图随之销毁）。
     private val handler = Handler(Looper.getMainLooper())
     private var videoRevealed = false
     private var disposed = false
     private var loadingStartedAt = 0L
     private var pageLoadedAt = 0L
-    private var focusAttempts = 0
+    private var probeCount = 0
+    private var failed = false
+    private var probeInFlight = false
     private var errorRetries = 0
     private var livePaused = false
     // 连接超时自动切换只发一次的标记（每次房间加载随视图重建归零）。
@@ -781,7 +767,7 @@ class StripchatLiveView(
 
     private val statusTick = object : Runnable {
         override fun run() {
-            if (disposed || videoRevealed || !isStripchat) return
+            if (disposed || failed || videoRevealed || !isStripchat) return
             val elapsed = ((System.currentTimeMillis() - loadingStartedAt) / 1000).toInt()
             // 连接计时走到 6 秒仍未出画：不再等待提示，通知 Flutter 自动切
             // 下一个直播间（与跳过按钮同一 'skip' 通道；只发一次，若 Dart
@@ -789,11 +775,8 @@ class StripchatLiveView(
             // installVideoFocus 在 DOM 就绪后即时判出并走 onLiveFailed。
             if (elapsed >= 6 && !skipNotified) {
                 skipNotified = true
-                StripchatSkipBridge.emit()
+                StripchatSkipBridge.channel?.invokeMethod("skip", playbackId)
             }
-            // 单阶段状态：不再出现"正在连接→网页已加载→再寻找"的多次转圈，
-            // 用户只看到一条连续计时。离线房间由 installVideoFocus 在 DOM
-            // 就绪后立即判出（isOnline:false），不会等到这里超时。
             if (elapsed >= 20) {
                 showFailure("连接超时，请检查网络或换主播")
                 return
@@ -804,24 +787,52 @@ class StripchatLiveView(
                 showFailure("未能捕获直播画面，主播可能离线或已下播，请上滑切换")
                 return
             }
-            statusLabel.text = if (elapsed >= 8) {
-                "连接较慢，请检查网络… $elapsed 秒"
-            } else {
-                "正在连接直播… $elapsed 秒"
-            }
-            sampleNetworkSpeed()
             handler.postDelayed(this, 1000)
         }
     }
 
+    // During startup only, check for decodable video without rescanning the
+    // entire room or collecting network statistics. Run the original room
+    // validation on first focus, once a second and when a frame arrives.
     private val focusTick = object : Runnable {
         override fun run() {
-            if (disposed || videoRevealed || !isStripchat) return
-            installVideoFocus()
-            if (!disposed && !videoRevealed && focusAttempts < 14) {
-                handler.postDelayed(this, 1000)
+            if (disposed || videoRevealed || failed) return
+            if (!livePaused && !probeInFlight) {
+                if (isStripchat && probeCount % 6 == 0) {
+                    installVideoFocus()
+                } else {
+                    probeFrame()
+                }
+                probeCount++
+            }
+            if (isStripchat || probeCount < 60) {
+                handler.postDelayed(this, if (isStripchat) 160L else 500L)
             }
         }
+    }
+
+    private fun probeFrame() {
+        probeInFlight = true
+        try {
+            webView.evaluateJavascript(
+                "Array.from(document.querySelectorAll('video')).some(v => " +
+                    "v.readyState >= 2 && v.videoWidth > 0 && !v.paused && !v.ended)"
+            ) { ready ->
+                probeInFlight = false
+                if (disposed || failed || videoRevealed || livePaused || ready != "true") return@evaluateJavascript
+                if (isStripchat) installVideoFocus() else revealVideo()
+            }
+        } catch (_: Exception) {
+            probeInFlight = false
+        }
+    }
+
+    private fun startProbing() {
+        if (disposed || videoRevealed || failed) return
+        if (pageLoadedAt == 0L) pageLoadedAt = System.currentTimeMillis()
+        probeCount = 0
+        handler.removeCallbacks(focusTick)
+        handler.post(focusTick)
     }
 
     init {
@@ -839,105 +850,10 @@ class StripchatLiveView(
             tapDetector.onTouchEvent(event)
             true
         }
-        overlay.layoutParams = android.widget.FrameLayout.LayoutParams(
-            android.view.ViewGroup.LayoutParams.MATCH_PARENT,
-            android.view.ViewGroup.LayoutParams.MATCH_PARENT
-        )
-        configureOverlay()
         setupWebView()
-        // Hide site chrome until video is found (same idea as iOS).
-        if (isStripchat) {
-            webView.alpha = 0f
-            overlay.visibility = android.view.View.VISIBLE
-        } else {
-            webView.alpha = 1f
-            overlay.visibility = android.view.View.GONE
-        }
+        // Flutter holds the cached cover over the WebView until a real frame.
         root.addView(webView)
-        root.addView(overlay)
         loadRoom(resetClock = true)
-    }
-
-    private fun configureOverlay() {
-        overlay.setBackgroundColor(0xFF000000.toInt())
-        // 药丸式加载指示：一个紧凑圆角容器装下转圈 + 两行状态，居中悬浮，
-        // 替代旧的"转圈+大字+横进度条"堆叠。失败态由 statusTick/showFailure
-        // 切换成按钮行（retry/skip 停靠在药丸下方）。
-        val pill = android.widget.LinearLayout(context).apply {
-            orientation = android.widget.LinearLayout.HORIZONTAL
-            gravity = android.view.Gravity.CENTER_VERTICAL
-            setPadding(36, 22, 40, 22)
-            background = android.graphics.drawable.GradientDrawable().apply {
-                setColor(0xCC141414.toInt())
-                cornerRadius = 28f * context.resources.displayMetrics.density
-            }
-        }
-        spinner.isIndeterminate = true
-        spinner.layoutParams = android.widget.LinearLayout.LayoutParams(
-            (28 * context.resources.displayMetrics.density).toInt(),
-            (28 * context.resources.displayMetrics.density).toInt()
-        ).apply { rightMargin = (14 * context.resources.displayMetrics.density).toInt() }
-
-        val textCol = android.widget.LinearLayout(context).apply {
-            orientation = android.widget.LinearLayout.VERTICAL
-        }
-        statusLabel.setTextColor(0xFFFFFFFF.toInt())
-        statusLabel.textSize = 14f
-        statusLabel.text = "正在连接直播…"
-        statusLabel.setPadding(0, 0, 0, 0)
-        speedLabel.setTextColor(0xB3FFFFFF.toInt())
-        speedLabel.textSize = 11f
-        speedLabel.text = "网速 —"
-        textCol.addView(statusLabel)
-        textCol.addView(speedLabel)
-
-        pill.addView(spinner)
-        pill.addView(textCol)
-
-        val pillWrap = android.widget.FrameLayout(context)
-        val pillLp = android.widget.FrameLayout.LayoutParams(
-            android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
-            android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
-            android.view.Gravity.CENTER
-        )
-        pillWrap.addView(pill, pillLp)
-
-        overlay.addView(pillWrap)
-    }
-
-    /// JS 采样页面累计传输字节，与上次采样做差得到网速；失败/已揭示时静默。
-    private val lastTransferRef = arrayOf(0L, 0L) // [bytes, timestampMs]
-    private fun sampleNetworkSpeed() {
-        if (disposed || videoRevealed || !isStripchat) return
-        try {
-            webView.evaluateJavascript(
-                """(function(){try{var t=0;var n=performance.getEntriesByType('navigation')[0];
-                if(n)t+=(n.transferSize||n.encodedBodySize||0);
-                performance.getEntriesByType('resource').forEach(function(e){t+=(e.transferSize||e.encodedBodySize||0)});
-                return t;}catch(_){return 0;}})()"""
-            ) { value ->
-                if (disposed || videoRevealed) return@evaluateJavascript
-                val bytes = value?.toLongOrNull() ?: return@evaluateJavascript
-                val now = System.currentTimeMillis()
-                val lastBytes = lastTransferRef[0]
-                val lastAt = lastTransferRef[1]
-                if (lastAt > 0) {
-                    val dt = (now - lastAt) / 1000.0
-                    val db = (bytes - lastBytes).coerceAtLeast(0L)
-                    if (dt > 0.2) {
-                        speedLabel.text = "网速 " + formatSpeed(db / dt)
-                    }
-                }
-                lastTransferRef[0] = maxOf(lastBytes, bytes)
-                lastTransferRef[1] = now
-            }
-        } catch (_: Exception) {}
-    }
-
-    private fun formatSpeed(bytesPerSecond: Double): String {
-        if (bytesPerSecond < 1024) return String.format("%.0f B/s", bytesPerSecond)
-        if (bytesPerSecond < 1024 * 1024) return String.format("%.1f KB/s", bytesPerSecond / 1024)
-        return String.format("%.2f MB/s", bytesPerSecond / (1024 * 1024))
     }
 
     private fun setupWebView() {
@@ -964,35 +880,12 @@ class StripchatLiveView(
             CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true)
             webView.webChromeClient = object : android.webkit.WebChromeClient() {
                 override fun onProgressChanged(view: WebView?, newProgress: Int) {
-                    if (disposed || videoRevealed || !isStripchat) return
-                    // 提速：不等 onPageFinished（页面尾部图片/统计脚本会拖住
-                    // 1~3 秒），主文档渲染过半就开始轮询 video 元素。直播画面
-                    // 由 <video> 承载，DOM 早于整页完成就能捕获；房间 JSON
-                    // （isOnline/status）也在这之前可读，离线能更早判出。
-                    if (newProgress >= 45 && pageLoadedAt == 0L) {
-                        pageLoadedAt = System.currentTimeMillis()
-                        focusAttempts = 0
-                        handler.removeCallbacks(focusTick)
-                        handler.post(focusTick)
-                    }
+                    if (newProgress >= 35 && pageLoadedAt == 0L) startProbing()
                 }
             }
             webView.webViewClient = object : WebViewClient() {
-                override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
-                    if (disposed || !isStripchat || videoRevealed) return
-                    // showFailure 会把 WebView 指到 about:blank 来截断失败页；
-                    // 这不算"开始加载"，忽略它，否则会重新进入 loading 态
-                    // 并与超时逻辑互相触发（重试按钮消失→失败→…闪烁循环）。
-                    if (url == "about:blank") return
-                    showLoading()
-                }
-
                 override fun onPageFinished(v: WebView?, url: String?) {
-                    if (disposed || !isStripchat || videoRevealed) return
-                    if (pageLoadedAt == 0L) pageLoadedAt = System.currentTimeMillis()
-                    focusAttempts = 0
-                    handler.removeCallbacks(focusTick)
-                    handler.post(focusTick)
+                    if (url != "about:blank") startProbing()
                 }
 
                 override fun shouldOverrideUrlLoading(
@@ -1020,7 +913,6 @@ class StripchatLiveView(
                     // One soft retry, then fail UI — never loop forever (crash risk).
                     if (errorRetries < 1) {
                         errorRetries++
-                        statusLabel.text = "网络异常，正在重试…"
                         handler.postDelayed({
                             if (!disposed && !videoRevealed) loadRoom(resetClock = false)
                         }, 1500)
@@ -1047,32 +939,11 @@ class StripchatLiveView(
         }
     }
 
-    private fun showLoading() {
-        if (disposed || !isStripchat) return
-        videoRevealed = false
-        // 重试即恢复播放态：失败前的暂停残留不重置的话，捕获到画面后
-        // video 仍是暂停的，且 Dart 侧的"已暂停"角标会一直挂着。
-        livePaused = false
-        webView.alpha = 0f
-        overlay.alpha = 1f
-        overlay.visibility = android.view.View.VISIBLE
-        spinner.visibility = android.view.View.VISIBLE
-        speedLabel.visibility = android.view.View.VISIBLE
-        if (loadingStartedAt == 0L) loadingStartedAt = System.currentTimeMillis()
-        statusLabel.text = "正在连接直播… 0 秒"
-        handler.removeCallbacks(statusTick)
-        handler.post(statusTick)
-    }
-
-    private fun showFailure(message: String) {
-        if (disposed || !isStripchat || videoRevealed) return
+    private fun showFailure(message: String, playbackEnded: Boolean = false) {
+        if (disposed || !isStripchat || failed || (videoRevealed && !playbackEnded)) return
+        failed = true
         handler.removeCallbacks(statusTick)
         handler.removeCallbacks(focusTick)
-        spinner.visibility = android.view.View.GONE
-        speedLabel.visibility = android.view.View.GONE
-        statusLabel.text = message
-        overlay.visibility = android.view.View.VISIBLE
-        overlay.alpha = 1f
         // Keep WebView hidden so site chrome never flashes on failure.
         webView.alpha = 0f
         try {
@@ -1082,23 +953,22 @@ class StripchatLiveView(
         // 失败原因推给 Dart：重试/跳过按钮由 Flutter 渲染（原生浮层被
         // IgnorePointer 挡住收不到点击）。
         try {
-            StripchatSkipBridge.channel?.invokeMethod("onLiveFailed", message)
+            StripchatSkipBridge.channel?.invokeMethod(
+                "onLiveFailed", mapOf("id" to playbackId, "message" to message)
+            )
         } catch (_: Exception) {}
     }
 
     private fun revealVideo() {
-        if (disposed || videoRevealed) return
+        if (disposed || videoRevealed || failed || livePaused) return
         videoRevealed = true
         handler.removeCallbacks(statusTick)
         handler.removeCallbacks(focusTick)
-        webView.animate().alpha(1f).setDuration(180).start()
-        overlay.animate().alpha(0f).setDuration(180).withEndAction {
-            if (!disposed) overlay.visibility = android.view.View.GONE
-        }.start()
+        StripchatSkipBridge.channel?.invokeMethod("onVideoPlaying", playbackId)
     }
 
     private fun loadRoom(resetClock: Boolean) {
-        if (disposed) return
+        if (disposed || failed) return
         try {
             handler.removeCallbacks(focusTick)
             handler.removeCallbacks(statusTick)
@@ -1107,9 +977,9 @@ class StripchatLiveView(
                     loadingStartedAt = System.currentTimeMillis()
                     pageLoadedAt = 0L
                     errorRetries = 0
-                    focusAttempts = 0
+                    probeCount = 0
                 }
-                showLoading()
+                livePaused = false
             }
             webView.stopLoading()
             val extraHeaders = hashMapOf<String, String>()
@@ -1125,8 +995,7 @@ class StripchatLiveView(
     }
 
     private fun installVideoFocus() {
-        if (disposed || !isStripchat || videoRevealed) return
-        focusAttempts++
+        if (disposed || !isStripchat || failed || videoRevealed || livePaused || probeInFlight) return
         val flag = if (muted) "true" else "false"
         // Hide non-video UI + promote largest video (same strategy as iOS).
         // 房间状态早判：initial state 里的 status 非 public（私密/群组/门票
@@ -1195,15 +1064,28 @@ class StripchatLiveView(
                   var r=v.getBoundingClientRect();
                   var area=Math.max(0,r.width)*Math.max(0,r.height);
                   var active=(v.srcObject||v.currentSrc||v.src)?1e8:0;
-                  var ready=v.readyState>=2?1e7:0;
-                  return {v:v,score:active+ready+area};
+                  var ready=v.readyState>=2 && v.videoWidth>0 && !v.ended;
+                  var playing=ready && !v.paused;
+                  // The room can replace a paused placeholder with a WebRTC
+                  // element. Both fill the viewport after focus.
+                  var stream=playing && v.srcObject && v.srcObject.active!==false;
+                  return {v:v,score:(stream?4e8:0)+(playing?2e8:0)+active+(ready?1e7:0)+area};
                 }).sort(function(a,b){return b.score-a.score});
                 var video=ranked[0].v;
                 var node=video;
                 while(node){
+                  if(node.dataset.epickleHidden==='1'){
+                    node.style.removeProperty('display');
+                    node.style.removeProperty('pointer-events');
+                    delete node.dataset.epickleHidden;
+                  }
                   var parent=node.parentElement;
                   if(parent) Array.from(parent.children).forEach(function(sib){
-                    if(sib!==node){sib.style.setProperty('display','none','important');sib.style.setProperty('pointer-events','none','important')}
+                    if(sib!==node && sib.dataset.epickleHidden!=='1'){
+                      sib.style.setProperty('display','none','important');
+                      sib.style.setProperty('pointer-events','none','important');
+                      sib.dataset.epickleHidden='1';
+                    }
                   });
                   node.style.setProperty('position','fixed','important');
                   node.style.setProperty('inset','0','important');
@@ -1221,13 +1103,15 @@ class StripchatLiveView(
                 video.style.setProperty('object-fit','contain','important');
                 window.scrollTo(0,0);
                 if(video.paused && !window.__epicklePaused) video.play().catch(function(){});
-                return true;
+                return video.readyState >= 2 && video.videoWidth > 0 && !video.paused && !video.ended;
               } catch(e) { return false; }
             })()
         """.trimIndent()
+        probeInFlight = true
         try {
             webView.evaluateJavascript(script) { value ->
-                if (disposed || videoRevealed) return@evaluateJavascript
+                probeInFlight = false
+                if (disposed || videoRevealed || failed || livePaused) return@evaluateJavascript
                 val raw = value?.trim()?.removeSurrounding("\"") ?: ""
                 if (raw.startsWith("badroom:")) {
                     // 收费/非公开房间：直播画面永远出不来，明确报因并立刻
@@ -1245,14 +1129,10 @@ class StripchatLiveView(
                     )
                     return@evaluateJavascript
                 }
-                val focused = raw == "true"
-                if (focused) {
-                    revealVideo()
-                } else if (focusAttempts >= 14) {
-                    showFailure("未能捕获直播画面，主播可能离线或已下播，请上滑切换")
-                }
+                if (raw == "true") revealVideo()
             }
         } catch (_: Exception) {
+            probeInFlight = false
             // Ignore JS failures on dead WebView.
         }
     }
@@ -1278,7 +1158,7 @@ class StripchatLiveView(
 
     /** Soft recover: re-play video elements; if not revealed yet, re-run focus. */
     fun kickPlayback() {
-        if (disposed) return
+        if (disposed || failed) return
         // 用户已手动暂停：看门狗的 kick 必须是 no-op。此前无守卫，暂停后
         // ≤12 秒必被这里的 v.play() 拉起 —— "已暂停"提示在但画面继续播。
         if (livePaused) return
@@ -1332,6 +1212,7 @@ class StripchatLiveView(
                           return playing?'ok':'stalled';
                         })()"""
                     ) { value ->
+                        if (disposed || failed || livePaused) return@evaluateJavascript
                         val raw = value?.trim()?.removeSurrounding("\"") ?: ""
                         when {
                             raw.startsWith("badroom:") -> {
@@ -1343,14 +1224,14 @@ class StripchatLiveView(
                                         reason.contains("private") -> "直播已转为私密，无法继续观看，请切换下一个"
                                         reason.contains("group") -> "直播已转为群组/门票直播，请切换下一个"
                                         else -> "直播间已不可观看（$reason），请切换下一个"
-                                    }
+                                    }, playbackEnded = true
                                 )
                             }
                             raw == "stalled" || raw == "novideo" -> {
                                 stalledKicks++
                                 if (stalledKicks >= 3) {
                                     stalledKicks = 0
-                                    showFailure("主播可能已下播或断流，请切换下一个")
+                                    showFailure("主播可能已下播或断流，请切换下一个", playbackEnded = true)
                                 }
                             }
                             else -> stalledKicks = 0
@@ -1420,16 +1301,7 @@ class StripchatLiveView(
     }
 }
 
-/** Bridge so overlay "跳过" can notify Flutter without holding Activity ref tightly. */
+/** Native room events are delivered on the shared platform channel. */
 object StripchatSkipBridge {
     @Volatile var channel: MethodChannel? = null
-    // One shared main-looper handler instead of allocating a Handler per emit.
-    private val mainHandler = Handler(Looper.getMainLooper())
-    fun emit() {
-        try {
-            mainHandler.post {
-                channel?.invokeMethod("skip", null)
-            }
-        } catch (_: Exception) {}
-    }
 }

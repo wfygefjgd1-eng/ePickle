@@ -82,6 +82,8 @@ import WebKit
     channel.setMethodCallHandler { call, result in
       switch call.method {
       case "nuclearWipe":
+        self.cancelBrowserRequests()
+        StripchatLivePlatformView.activeView.value?.stopForWipe()
         PrivacyNativeWipe.run {
           result(nil)
         }
@@ -466,10 +468,10 @@ private final class StripchatLivePlatformView: NSObject,
 
   private let containerView: UIView
   private let webView: WKWebView
-  private let loadingOverlay: UIView
-  private let loadingIndicator: UIActivityIndicatorView
-  private let statusLabel: UILabel
-  private let speedLabel: UILabel
+  private let playbackId: Int
+  private var probeCount = 0
+  private var probeInFlight = false
+  private var failed = false
   private let isStripchat: Bool
   private var muted: Bool
   private var livePaused = false
@@ -484,15 +486,12 @@ private final class StripchatLivePlatformView: NSObject,
   /// 连接超时自动切换只发一次的标记（每个房间对应一个全新平台视图实例，
   /// 随 Dart 侧房间 URL 换 key 重建自然归零）。
   private var skipNotified = false
-  private var lastTransferBytes: Int64 = 0
-  private var lastTransferAt: Date?
-  private var currentSpeedText = "—"
-
   init(frame: CGRect, arguments: Any?) {
     let values = arguments as? [String: Any]
     let rawUrl = values?["url"] as? String ?? "https://stripchat.com/"
     muted = values?["muted"] as? Bool ?? true
     isStripchat = values?["stripchatMode"] as? Bool ?? true
+    playbackId = (values?["playbackId"] as? NSNumber)?.intValue ?? -1
 
     let configuration = WKWebViewConfiguration()
     configuration.websiteDataStore = .default()
@@ -501,26 +500,18 @@ private final class StripchatLivePlatformView: NSObject,
     configuration.mediaTypesRequiringUserActionForPlayback = []
     containerView = UIView(frame: frame)
     webView = WKWebView(frame: frame, configuration: configuration)
-    loadingOverlay = UIView(frame: frame)
-    loadingIndicator = UIActivityIndicatorView(style: .medium)
-    statusLabel = UILabel()
-    speedLabel = UILabel()
     super.init()
 
     StripchatLivePlatformView.activeView.value = self
     containerView.backgroundColor = .black
     webView.frame = containerView.bounds
     webView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-    loadingOverlay.frame = containerView.bounds
-    loadingOverlay.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-    configureLoadingOverlay()
+    // The Flutter cover stays visible until a real media frame arrives.
     containerView.addSubview(webView)
-    containerView.addSubview(loadingOverlay)
 
     webView.navigationDelegate = self
     webView.uiDelegate = self
     webView.isOpaque = true
-    webView.alpha = isStripchat ? 0 : 1
     webView.backgroundColor = .black
     webView.scrollView.backgroundColor = .black
     webView.scrollView.isScrollEnabled = false
@@ -538,21 +529,11 @@ private final class StripchatLivePlatformView: NSObject,
     tapGesture = tap
     webView.addGestureRecognizer(tap)
 
-    // 进度条已移除（药丸内不再显示页面加载百分比）。
-    // 提速：不等 didFinish（页面尾部图片/统计脚本会拖住 1~3 秒），主文档
-    // 加载过半就开始轮询 video 元素。直播画面由 <video> 承载，DOM 早于
-    // 整页完成就能捕获。
     progressObservation = webView.observe(\.estimatedProgress, options: [.new]) {
       [weak self] webView, _ in
-      guard let self, self.isStripchat, !self.videoRevealed else { return }
-      if webView.estimatedProgress >= 0.45, self.pageLoadedAt == nil {
-        self.pageLoadedAt = Date()
-        self.installVideoFocus()
-        self.focusTimer?.invalidate()
-        self.focusTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) {
-          [weak self] _ in
-          self?.installVideoFocus()
-        }
+      guard let self, !self.videoRevealed, !self.failed else { return }
+      if webView.estimatedProgress >= 0.35, self.pageLoadedAt == nil {
+        self.startProbing()
       }
     }
 
@@ -588,6 +569,13 @@ private final class StripchatLivePlatformView: NSObject,
     teardown()
   }
 
+  func stopForWipe() {
+    failed = true
+    pauseLive()
+    teardown()
+    webView.loadHTMLString("", baseURL: nil)
+  }
+
   private func teardown() {
     focusTimer?.invalidate()
     statusTimer?.invalidate()
@@ -608,92 +596,76 @@ private final class StripchatLivePlatformView: NSObject,
     containerView
   }
 
-  private func configureLoadingOverlay() {
-    loadingOverlay.backgroundColor = .black
-
-    // 药丸式加载指示：紧凑圆角容器（转圈 + 两行状态）居中悬浮，失败态
-    // 切换成药丸下方的"重新连接"按钮。替代旧的转圈+大字+进度条堆叠。
-    loadingIndicator.color = .white
-
-    statusLabel.text = "正在连接…"
-    statusLabel.textColor = .white
-    statusLabel.font = .systemFont(ofSize: 14, weight: .medium)
-    statusLabel.textAlignment = .left
-    statusLabel.numberOfLines = 1
-
-    speedLabel.text = "网速 —"
-    speedLabel.textColor = UIColor.white.withAlphaComponent(0.7)
-    speedLabel.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
-    speedLabel.textAlignment = .left
-    speedLabel.numberOfLines = 1
-
-    let textStack = UIStackView(arrangedSubviews: [statusLabel, speedLabel])
-    textStack.axis = .vertical
-    textStack.alignment = .leading
-    textStack.spacing = 2
-
-    let pill = UIStackView(arrangedSubviews: [loadingIndicator, textStack])
-    pill.axis = .horizontal
-    pill.alignment = .center
-    pill.spacing = 10
-    pill.isLayoutMarginsRelativeArrangement = true
-    pill.layoutMargins = UIEdgeInsets(top: 10, left: 16, bottom: 10, right: 18)
-    pill.backgroundColor = UIColor(white: 0.08, alpha: 0.8)
-    pill.layer.cornerRadius = 24
-    pill.layer.masksToBounds = true
-    pill.translatesAutoresizingMaskIntoConstraints = false
-    loadingOverlay.addSubview(pill)
-
-    // 重试/跳过按钮由 Flutter 渲染（本平台视图被 IgnorePointer 挡住，
-    // 原生按钮收不到点击），失败原因经 onLiveFailed 推给 Dart。
-    NSLayoutConstraint.activate([
-      pill.centerXAnchor.constraint(equalTo: loadingOverlay.centerXAnchor),
-      pill.centerYAnchor.constraint(equalTo: loadingOverlay.centerYAnchor),
-      pill.leadingAnchor.constraint(greaterThanOrEqualTo: loadingOverlay.leadingAnchor, constant: 28),
-    ])
-  }
-
   private func startRoomLoad() {
     guard let roomRequest else {
       showFailure("房间地址无效")
       return
     }
-    // 重试即恢复播放态：失败前的暂停残留（livePaused）不重置的话，捕获到
-    // 画面后 video 仍是暂停的，且 Dart 侧的"已暂停"角标会一直挂着。
     livePaused = false
-    focusTimer?.invalidate()
     if isStripchat {
-      showLoading(resetClock: true)
-    } else {
-      loadingOverlay.isHidden = true
-      webView.alpha = 1
+      loadingStartedAt = Date()
+      statusTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) {
+        [weak self] _ in self?.updateLoadingStatus()
+      }
     }
-    webView.stopLoading()
     webView.load(roomRequest)
   }
 
-  private func showLoading(resetClock: Bool) {
-    guard isStripchat else { return }
-    videoRevealed = false
-    webView.alpha = 0
-    loadingOverlay.alpha = 1
-    loadingOverlay.isHidden = false
-    loadingIndicator.startAnimating()
-    speedLabel.isHidden = false
-    if resetClock || loadingStartedAt == nil {
-      loadingStartedAt = Date()
-      pageLoadedAt = nil  // 重置网页加载时间
-      lastTransferBytes = 0
-      lastTransferAt = nil
-      currentSpeedText = "—"
+  // The common path only reads video readiness. Keep the more expensive DOM
+  // and room checks on their original cadence, plus the first available frame.
+  private func startProbing() {
+    guard !videoRevealed, !failed else { return }
+    if pageLoadedAt == nil { pageLoadedAt = Date() }
+    probeCount = 0
+    focusTimer?.invalidate()
+    focusTimer = Timer.scheduledTimer(
+      withTimeInterval: isStripchat ? 0.16 : 0.5, repeats: true
+    ) { [weak self] timer in
+      guard let self, !self.videoRevealed, !self.failed,
+            self.isStripchat || self.probeCount < 60 else {
+        timer.invalidate()
+        return
+      }
+      self.probeFrame()
     }
-    statusLabel.text = "正在连接… 0 秒"
-    speedLabel.text = "网速 —"
+    probeFrame()
+  }
+
+  private func probeFrame() {
+    guard !probeInFlight, !livePaused, !videoRevealed, !failed else { return }
+    defer { probeCount += 1 }
+    if isStripchat && probeCount.isMultiple(of: 6) {
+      installVideoFocus()
+      return
+    }
+    probeInFlight = true
+    webView.evaluateJavaScript(
+      "Array.from(document.querySelectorAll('video')).some(v => " +
+        "v.readyState >= 2 && v.videoWidth > 0 && !v.paused && !v.ended)"
+    ) { [weak self] result, _ in
+      guard let self else { return }
+      self.probeInFlight = false
+      guard !self.videoRevealed, !self.failed, !self.livePaused,
+            (result as? Bool) == true else { return }
+      if self.isStripchat {
+        self.installVideoFocus()
+      } else {
+        self.revealVideo()
+      }
+    }
+  }
+
+  private func revealVideo() {
+    guard !videoRevealed, !failed, !livePaused else { return }
+    videoRevealed = true
+    focusTimer?.invalidate()
+    focusTimer = nil
     statusTimer?.invalidate()
-    statusTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) {
-      [weak self] _ in
-      self?.updateLoadingStatus()
-    }
+    statusTimer = nil
+    loadingStartedAt = nil
+    StripchatLivePlatformView.controlChannel?.invokeMethod(
+      "onVideoPlaying", arguments: playbackId
+    )
   }
 
   private func updateLoadingStatus() {
@@ -707,7 +679,7 @@ private final class StripchatLivePlatformView: NSObject,
     // 出并走 onLiveFailed。
     if elapsed >= 6 && !skipNotified {
       skipNotified = true
-      StripchatLivePlatformView.controlChannel?.invokeMethod("skip", arguments: nil)
+      StripchatLivePlatformView.controlChannel?.invokeMethod("skip", arguments: playbackId)
     }
 
     // 总超时 20 秒；页面 DOM 就绪后 10 秒仍无画面即判失败。离线房间由
@@ -719,76 +691,20 @@ private final class StripchatLivePlatformView: NSObject,
 
     if let pageLoadedAt, Date().timeIntervalSince(pageLoadedAt) >= 10 {
       showFailure("未能捕获直播画面，主播可能离线或已下播，请上滑切换")
-      return
-    }
-
-    if elapsed >= 8 {
-      statusLabel.text = "连接较慢，请检查网络… \(elapsed) 秒"
-    } else {
-      statusLabel.text = "正在连接… \(elapsed) 秒"
-    }
-    speedLabel.text = "网速 \(currentSpeedText)"
-    sampleNetworkSpeed()
-  }
-
-  private func sampleNetworkSpeed() {
-    let script = """
-      (() => {
-        try {
-          let total = 0;
-          const nav = performance.getEntriesByType('navigation')[0];
-          if (nav) total += (nav.transferSize || nav.encodedBodySize || 0);
-          performance.getEntriesByType('resource').forEach(e => {
-            total += (e.transferSize || e.encodedBodySize || 0);
-          });
-          return total;
-        } catch (_) { return 0; }
-      })()
-      """
-    webView.evaluateJavaScript(script) { [weak self] value, _ in
-      guard let self, !self.videoRevealed else { return }
-      let bytes = Int64((value as? NSNumber)?.int64Value ?? (value as? Int).map { Int64($0) } ?? 0)
-      let now = Date()
-      if let lastAt = self.lastTransferAt {
-        let dt = now.timeIntervalSince(lastAt)
-        let db = max(0, bytes - self.lastTransferBytes)
-        if dt > 0.2 {
-          let bps = Double(db) / dt
-          self.currentSpeedText = self.formatSpeed(bps)
-          self.speedLabel.text = "网速 \(self.currentSpeedText)"
-        }
-      }
-      self.lastTransferBytes = max(self.lastTransferBytes, bytes)
-      self.lastTransferAt = now
     }
   }
 
-  private func formatSpeed(_ bytesPerSecond: Double) -> String {
-    if bytesPerSecond < 1024 {
-      return String(format: "%.0f B/s", bytesPerSecond)
-    }
-    if bytesPerSecond < 1024 * 1024 {
-      return String(format: "%.1f KB/s", bytesPerSecond / 1024)
-    }
-    return String(format: "%.2f MB/s", bytesPerSecond / (1024 * 1024))
-  }
-
-  private func showFailure(_ message: String) {
-    guard isStripchat else { return }
-    guard !videoRevealed else { return }
+  private func showFailure(_ message: String, playbackEnded: Bool = false) {
+    guard isStripchat, !failed, !videoRevealed || playbackEnded else { return }
+    failed = true
     statusTimer?.invalidate()
     statusTimer = nil
     focusTimer?.invalidate()
     focusTimer = nil
-    loadingIndicator.stopAnimating()
-    statusLabel.text = message
-    speedLabel.isHidden = true
-    loadingOverlay.alpha = 1
-    loadingOverlay.isHidden = false
-    // 失败原因推给 Dart：重试/跳过按钮由 Flutter 渲染（本平台视图被
-    // IgnorePointer 挡住，原生按钮收不到点击）。
+    webView.stopLoading()
+    if playbackEnded { pauseLive() }
     StripchatLivePlatformView.controlChannel?.invokeMethod(
-      "onLiveFailed", arguments: message
+      "onLiveFailed", arguments: ["id": playbackId, "message": message]
     )
   }
 
@@ -826,7 +742,7 @@ private final class StripchatLivePlatformView: NSObject,
   func kickPlayback() {
     // 用户已手动暂停：看门狗的 kick 必须是 no-op。此前无守卫，暂停后
     // ≤12 秒必被这里的 v.play() 拉起 —— "已暂停"提示在但画面继续播。
-    guard !livePaused else { return }
+    guard !livePaused, !failed else { return }
     let flag = muted ? "true" : "false"
     webView.evaluateJavaScript(
       // 返回值：'badroom:<status>'（SSR 房间状态非 public，加载阶段即离线/
@@ -834,19 +750,19 @@ private final class StripchatLivePlatformView: NSObject,
       // 信号）、'ok'（正常播放中）。
       "window.__epickleMuted=\(flag);(function(){if(window.__epicklePaused){return 'paused';}var st=null,off=false;try{var scripts=document.querySelectorAll('script');for(var i=0;i<scripts.length;i++){var t=scripts[i].textContent||'';var vm=t.match(/\"viewCamBase\"\\s*:\\s*\\{\\s*\"model\"\\s*:\\s*(\\{[\\s\\S]*?\\}|null)\\s*,\\s*\"broadcastSettings\"/);if(!vm)continue;var md=vm[1];if(md==='null'){off=true;break;}var sm=md.match(/\"status\"\\s*:\\s*\"([a-zA-Z]+)\"/);if(sm){st=sm[1].toLowerCase();}var lm=md.match(/\"isLive\"\\s*:\\s*(true|false)/);if(lm&&lm[1]==='false'){off=true;}break;}}catch(e){}if(off){return 'badroom:offline';}if(st&&st!=='public'){return 'badroom:'+st;}var vs=document.querySelectorAll('video');var anyVideo=false;var playing=false;vs.forEach(function(v){anyVideo=true;try{v.muted=window.__epickleMuted;if(v.paused||v.readyState<2||v.ended){var p=v.play();if(p){p.catch(function(){});}}if(!v.paused&&v.readyState>=2&&!v.ended){playing=true;}}catch(e){}});if(!anyVideo){return 'novideo';}return playing?'ok':'stalled';})()"
     ) { [weak self] value, _ in
-      guard let self, !self.livePaused else { return }
+      guard let self, !self.livePaused, !self.failed else { return }
       let raw = (value as? String) ?? ""
       if raw.hasPrefix("badroom:") {
         self.stalledKicks = 0
         let reason = raw.dropFirst("badroom:".count)
         if reason.contains("offline") {
-          self.showFailure("主播已下播，请上滑或点击跳过切换下一个")
+          self.showFailure("主播已下播，请上滑或点击跳过切换下一个", playbackEnded: true)
         } else if reason.contains("private") {
-          self.showFailure("直播已转为私密，无法继续观看，请切换下一个")
+          self.showFailure("直播已转为私密，无法继续观看，请切换下一个", playbackEnded: true)
         } else if reason.contains("group") {
-          self.showFailure("直播已转为群组/门票直播，请切换下一个")
+          self.showFailure("直播已转为群组/门票直播，请切换下一个", playbackEnded: true)
         } else {
-          self.showFailure("直播间已不可观看（\(reason)），请切换下一个")
+          self.showFailure("直播间已不可观看（\(reason)），请切换下一个", playbackEnded: true)
         }
         return
       }
@@ -854,7 +770,7 @@ private final class StripchatLivePlatformView: NSObject,
         self.stalledKicks += 1
         if self.stalledKicks >= 3 {
           self.stalledKicks = 0
-          self.showFailure("主播可能已下播或断流，请切换下一个")
+          self.showFailure("主播可能已下播或断流，请切换下一个", playbackEnded: true)
         }
         return
       }
@@ -863,23 +779,7 @@ private final class StripchatLivePlatformView: NSObject,
   }
 
   func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-    guard isStripchat else { return }
-    pageLoadedAt = Date()  // 记录网页加载完成时间
-    installVideoFocus()
-    focusTimer?.invalidate()
-    focusTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) {
-      [weak self] _ in
-      self?.installVideoFocus()
-    }
-  }
-
-  func webView(
-    _ webView: WKWebView,
-    didStartProvisionalNavigation navigation: WKNavigation!
-  ) {
-    if isStripchat {
-      showLoading(resetClock: loadingStartedAt == nil)
-    }
+    startProbing()
   }
 
   func webView(
@@ -963,7 +863,7 @@ private final class StripchatLivePlatformView: NSObject,
   }
 
   private func installVideoFocus() {
-    guard isStripchat else { return }
+    guard isStripchat, !failed, !livePaused, !probeInFlight else { return }
     let flag = muted ? "true" : "false"
     let script = """
       (() => {
@@ -1054,8 +954,10 @@ private final class StripchatLivePlatformView: NSObject,
             const rect = v.getBoundingClientRect();
             const area = Math.max(0, rect.width) * Math.max(0, rect.height);
             const active = (v.srcObject || v.currentSrc || v.src) ? 100000000 : 0;
-            const ready = v.readyState >= 2 ? 10000000 : 0;
-            return { v, score: active + ready + area };
+            const ready = v.readyState >= 2 && v.videoWidth > 0 && !v.ended;
+            const playing = ready && !v.paused;
+            const stream = playing && v.srcObject && v.srcObject.active !== false;
+            return { v, score: (stream ? 4e8 : 0) + (playing ? 2e8 : 0) + active + (ready ? 1e7 : 0) + area };
           })
           .sort((a, b) => b.score - a.score);
         const video = rankedVideos.length ? rankedVideos[0].v : null;
@@ -1063,6 +965,12 @@ private final class StripchatLivePlatformView: NSObject,
 
         let node = video;
         while (node) {
+          // A playing WebRTC element can replace a paused placeholder.
+          if (node.dataset.epickleHidden === '1') {
+            node.style.removeProperty('display');
+            node.style.removeProperty('pointer-events');
+            delete node.dataset.epickleHidden;
+          }
           const parent = node.parentElement;
           if (parent) Array.from(parent.children).forEach(sibling => {
             if (sibling !== node && sibling.dataset.epickleHidden !== '1') {
@@ -1096,12 +1004,15 @@ private final class StripchatLivePlatformView: NSObject,
         video.style.setProperty('object-fit', 'contain', 'important');
         window.scrollTo(0, 0);
         if (video.paused && !window.__epicklePaused) video.play().catch(() => {});
-        return true;
+        return video.readyState >= 2 && video.videoWidth > 0 && !video.paused && !video.ended;
         } catch (e) { return false; }
       })()
       """
+    probeInFlight = true
     webView.evaluateJavaScript(script) { [weak self] value, _ in
-      guard let self, !self.videoRevealed else { return }
+      guard let self else { return }
+      self.probeInFlight = false
+      guard !self.videoRevealed, !self.failed, !self.livePaused else { return }
       let raw = (value as? String) ?? ""
       if raw.hasPrefix("badroom:") {
         // 收费/非公开房间：直播画面永远出不来，明确报因并立刻停止轮询。
@@ -1124,25 +1035,7 @@ private final class StripchatLivePlatformView: NSObject,
         return
       }
       let focused = (value as? Bool) ?? (value as? NSNumber)?.boolValue ?? false
-      guard focused else { return }
-      self.videoRevealed = true
-      self.statusTimer?.invalidate()
-      self.statusTimer = nil
-      self.focusTimer?.invalidate()
-      self.focusTimer = nil
-      self.loadingStartedAt = nil
-      self.loadingIndicator.stopAnimating()
-      UIView.animate(
-        withDuration: 0.18,
-        delay: 0,
-        options: [.beginFromCurrentState, .curveEaseOut]
-      ) {
-        self.webView.alpha = 1
-        self.loadingOverlay.alpha = 0
-      } completion: { _ in
-        self.loadingOverlay.isHidden = true
-        self.loadingOverlay.alpha = 1
-      }
+      if focused { self.revealVideo() }
     }
   }
 }
@@ -1395,36 +1288,19 @@ enum PrivacyNativeWipe {
   }
 
   static func run(completion: @escaping () -> Void) {
-    // The synchronous portion (recursive sandbox deletes, UserDefaults/
-    // keychain wipes) can take seconds — mirror Android and run it off the
-    // main thread so the UI does not freeze for the whole wipe.
-    DispatchQueue.global(qos: .userInitiated).async {
-      let group = DispatchGroup()
-
-      group.enter()
-      let types = WKWebsiteDataStore.allWebsiteDataTypes()
-      WKWebsiteDataStore.default().removeData(
-        ofTypes: types,
-        modifiedSince: Date(timeIntervalSince1970: 0)
-      ) {
-        group.leave()
-      }
-
-      HTTPCookieStorage.shared.cookies?.forEach { HTTPCookieStorage.shared.deleteCookie($0) }
-      URLCache.shared.removeAllCachedResponses()
-      // Empty the cache without permanently crippling it: drop the zero-capacity
-      // instance and restore defaults, so the app does not re-download every
-      // media byte if it stays alive after the wipe.
-      URLCache.shared = URLCache(memoryCapacity: 4 * 1024 * 1024,
-                                  diskCapacity: 20 * 1024 * 1024,
-                                  diskPath: nil)
-
-      wipeSandboxFiles()
-      wipeUserDefaults()
-      wipeKeychain()
-
-      group.notify(queue: .main) {
-        completion()
+    // WebKit must be called on the main thread. Wait for its asynchronous
+    // cleanup before deleting files so it cannot recreate a session on exit.
+    WKWebsiteDataStore.default().removeData(
+      ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(),
+      modifiedSince: Date(timeIntervalSince1970: 0)
+    ) {
+      DispatchQueue.global(qos: .userInitiated).async {
+        HTTPCookieStorage.shared.cookies?.forEach { HTTPCookieStorage.shared.deleteCookie($0) }
+        URLCache.shared.removeAllCachedResponses()
+        wipeSandboxFiles()
+        wipeUserDefaults()
+        wipeKeychain()
+        DispatchQueue.main.async { completion() }
       }
     }
   }
@@ -1463,23 +1339,12 @@ enum PrivacyNativeWipe {
   }
 
   private static func wipeUserDefaults() {
-    // Preserve the mirror-speed ranking: it holds latency stats only (no
-    // browsing/cookie/user data) and the user wants cleanup to keep it, so
-    // keys under this prefix survive even the nuclear wipe.
-    let preservedPrefix = "flutter.mirror_rank_v1_"
-    for key in UserDefaults.standard.dictionaryRepresentation().keys
-    where !key.hasPrefix(preservedPrefix) {
-      UserDefaults.standard.removeObject(forKey: key)
+    // This action is a full reset, including layout and mirror preferences.
+    let defaults = UserDefaults.standard
+    if let id = Bundle.main.bundleIdentifier {
+      defaults.removePersistentDomain(forName: id)
     }
-    if let bundleId = Bundle.main.bundleIdentifier,
-       let suite = UserDefaults(suiteName: bundleId) {
-      for key in suite.dictionaryRepresentation().keys
-      where !key.hasPrefix(preservedPrefix) {
-        suite.removeObject(forKey: key)
-      }
-      suite.synchronize()
-    }
-    UserDefaults.standard.synchronize()
+    defaults.synchronize()
   }
 
   private static func wipeKeychain() {

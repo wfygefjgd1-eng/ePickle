@@ -1,5 +1,7 @@
 library;
 
+import 'dart:async';
+
 import 'package:flutter/cupertino.dart'
     show CupertinoSlidingSegmentedControl, CupertinoSwitch;
 import 'package:flutter/foundation.dart';
@@ -9,29 +11,31 @@ import 'package:package_info_plus/package_info_plus.dart';
 import 'package:provider/provider.dart';
 
 import '../screens/hidden_sites_page.dart';
+import '../screens/saved_video_player.dart';
 import '../services/app_settings.dart';
 import '../services/appearance.dart';
-import '../services/cache_manager.dart';
 import '../services/layout_settings.dart';
 import '../services/watch_history.dart';
 import '../utils/privacy_wipe.dart';
+import 'video_like_button.dart';
 
 part 'player_settings_part_appearance.dart';
 part 'player_settings_part_components.dart';
 part 'player_settings_part_dialogs.dart';
 part 'player_settings_part_skip_intro.dart';
+part 'player_settings_part_privacy.dart';
 
 Future<void> showPlayerSettingsSheet(
   BuildContext context, {
   VoidCallback? onQualityChanged,
   VoidCallback? onFastForward,
   List<int>? qualityHeights,
-}) {
+}) async {
   final options = <int>{
     0,
     ...(qualityHeights ?? const [360, 480, 720, 1080]),
   }.toList()..sort();
-  return showModalBottomSheet<void>(
+  final selected = await showModalBottomSheet<SavedVideo>(
     context: context,
     isScrollControlled: true,
     useSafeArea: true,
@@ -42,6 +46,15 @@ Future<void> showPlayerSettingsSheet(
       inPlayer: onQualityChanged != null || qualityHeights != null,
     ),
   );
+  if (selected == null || !context.mounted) return;
+  final player = savedVideoPlayer(selected, context.read<LayoutSettings>());
+  if (player == null) {
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(const SnackBar(content: Text('原平台或视频地址已失效，无法打开')));
+    return;
+  }
+  await Navigator.of(context).push(MaterialPageRoute(builder: (_) => player));
 }
 
 enum _Section {
@@ -100,6 +113,28 @@ class _SettingsSheetState extends State<_SettingsSheet> {
 
   @override
   Widget build(BuildContext context) {
+    final wiping = context.select<WatchHistory?, bool>(
+      (history) => history?.wiping ?? false,
+    );
+    if (wiping) {
+      // Do not let a preference change race the full reset.
+      return const PopScope(
+        canPop: false,
+        child: Material(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+          child: SafeArea(
+            top: false,
+            child: Padding(
+              padding: EdgeInsets.all(32),
+              child: SizedBox(
+                width: double.infinity,
+                child: Text('正在清除本地数据…', textAlign: TextAlign.center),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
     final settings = context.watch<AppSettings>();
     final layout = context.watch<LayoutSettings>();
     final appearance = settings.appearance;
@@ -112,7 +147,7 @@ class _SettingsSheetState extends State<_SettingsSheet> {
       _Section.platforms:
           '${layout.enabledVideoSites.length} 个点播 · ${layout.enabledLiveSites.length} 个直播',
       _Section.playback: '$quality · ${settings.skipIntro ? '跳过片头' : '保留片头'}',
-      _Section.privacy: '观看记录与缓存',
+      _Section.privacy: '观看历史与喜欢',
     };
     final sections = [
       if (widget.inPlayer) _Section.playback,
@@ -130,7 +165,7 @@ class _SettingsSheetState extends State<_SettingsSheet> {
         widget.options,
         widget.onQualityChanged,
       ),
-      _Section.privacy => _privacyControls(context),
+      _Section.privacy => const _PrivacyControls(),
     };
     final content = SingleChildScrollView(
       padding: EdgeInsets.fromLTRB(
@@ -368,32 +403,6 @@ Widget _playbackControls(
             ),
           ],
         ),
-    ],
-  );
-}
-
-Widget _privacyControls(BuildContext sheet) {
-  final colors = Theme.of(sheet).colorScheme;
-  return _SettingsRows(
-    children: [
-      ListTile(
-        title: Text('清除痕迹并退出', style: TextStyle(color: colors.error)),
-        trailing: Icon(Icons.delete_outline, color: colors.error),
-        onTap: () async {
-          final ok = await _confirm(
-            sheet,
-            '清除痕迹？',
-            '将清理所有 WebView 缓存、Cookie、观看历史和应用数据后退出。',
-            '清理并退出',
-          );
-          if (!ok || !sheet.mounted) return;
-          await sheet.read<WatchHistory>().clear();
-          await CacheManager.clearAllCache();
-          if (sheet.mounted) Navigator.pop(sheet);
-          await PrivacyWipe.nuclearWipe();
-          await PrivacyWipe.exitApp();
-        },
-      ),
     ],
   );
 }

@@ -24,14 +24,34 @@ import '../services/media_prewarm.dart';
 import '../services/feed_detail_cache.dart';
 import '../services/player_chrome.dart';
 import '../services/source_catalog.dart';
+import '../services/watch_history.dart';
 import '../utils/http_headers.dart';
 import '../utils/playback_helpers.dart';
 import '../widgets/forward_45_icon.dart';
+import '../widgets/video_like_button.dart';
 import '../widgets/player_settings_sheet.dart';
 import '../widgets/stripchat_live_view.dart';
 
 /// Which backend to use for detail / headers.
-enum SearchSource { ph, x, zhong, huangguo, langmei, generic }
+enum SearchSource {
+  ph,
+  x,
+  zhong,
+  huangguo,
+  langmei,
+  generic;
+
+  static SearchSource forSite(SiteDef site) {
+    if (site.isLangmeiParser) return langmei;
+    return switch (site.parserId ?? site.id) {
+      'pornhub' => ph,
+      'xvideos' => x,
+      'mitao' => zhong,
+      'huangguo' => huangguo,
+      _ => generic,
+    };
+  }
+}
 
 extension ShortDramaSource on SearchSource {
   /// 黄果是「整部剧卡片 → 选集连播」的短剧源。
@@ -69,6 +89,27 @@ class SearchFeedScreen extends StatefulWidget {
 
 class _SearchFeedScreenState extends State<SearchFeedScreen>
     with WidgetsBindingObserver, RouteAware {
+  late final WatchSession _watchSession;
+  String? get _siteId =>
+      widget.site?.id ??
+      switch (widget.source) {
+        SearchSource.ph => 'pornhub',
+        SearchSource.x => 'xvideos',
+        SearchSource.zhong => 'mitao',
+        SearchSource.huangguo => 'huangguo',
+        _ => null,
+      };
+
+  void _recordPlaying() {
+    if (!_canRun || _index < 0 || _index >= _items.length) return;
+    final item = _items[_index];
+    _watchSession.started(
+      item,
+      siteId: _siteId,
+      title: _detailCache[_index]?.title,
+    );
+  }
+
   late final PageController _pageCtrl;
   late final List<VideoItem> _items;
   late int _index;
@@ -152,7 +193,7 @@ class _SearchFeedScreenState extends State<SearchFeedScreen>
   /// 播放会话是否处于活跃期（startPlaying 置位，路由压栈/停止/压后台
   /// 复位）。前台 resumed 事件据此判断是否需要重新拉起播放——不在活跃期
   /// （例如用户已返回列表页）时，后台 resumed 不应自行起播。
-  bool _active = false;
+  bool _active = true;
   PageRoute<dynamic>? _route;
 
   /// Shared iOS/Android lookahead pool (slot 0..preloadSlotCount-1).
@@ -189,7 +230,7 @@ class _SearchFeedScreenState extends State<SearchFeedScreen>
   static const _glitchTicksToTrust = 8;
 
   bool get _multiPreload => _preloadSlotCount > 1;
-  bool get _canRun => mounted && _appInForeground;
+  bool get _canRun => mounted && _appInForeground && _active;
 
   Map<String, String> _buildHeaders() {
     switch (widget.source) {
@@ -256,6 +297,7 @@ class _SearchFeedScreenState extends State<SearchFeedScreen>
   @override
   void initState() {
     super.initState();
+    _watchSession = WatchSession(context.read<WatchHistory>());
     WidgetsBinding.instance.addObserver(this);
     _muted = context.read<AppSettings>().muted;
     _items = List<VideoItem>.from(widget.items);
@@ -287,6 +329,7 @@ class _SearchFeedScreenState extends State<SearchFeedScreen>
 
   @override
   void didPushNext() {
+    _watchSession.leaving();
     _resumePlaybackOnRouteReturn =
         (_controller?.value.isPlaying ?? false) ||
         _pageLoading ||
@@ -296,6 +339,7 @@ class _SearchFeedScreenState extends State<SearchFeedScreen>
 
   @override
   void didPopNext() {
+    _active = true;
     if (!_resumePlaybackOnRouteReturn || !mounted) return;
     _resumePlaybackOnRouteReturn = false;
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -321,6 +365,13 @@ class _SearchFeedScreenState extends State<SearchFeedScreen>
       // 只需唤醒直播 WebView 与屏幕常亮（与 video_feed_screen.startPlaying
       // 的 browser 分支同款）——否则路由/前台返回后 WebView 停在暂停帧。
       unawaited(StripchatLiveView.resumeLive().catchError((_) {}));
+      if (_items.isNotEmpty) {
+        _watchSession.resumed(
+          _items[_index],
+          siteId: _siteId,
+          title: _detailCache[_index]?.title,
+        );
+      }
       WakelockPlus.enable();
       return;
     }
@@ -334,7 +385,10 @@ class _SearchFeedScreenState extends State<SearchFeedScreen>
         c
             .play()
             .then((_) {
-              if (_canRun) _startTimer();
+              if (_canRun && identical(c, _controller)) {
+                _recordPlaying();
+                _startTimer();
+              }
               _restartPreloading();
             })
             .catchError((_) {}),
@@ -467,6 +521,7 @@ class _SearchFeedScreenState extends State<SearchFeedScreen>
   }
 
   void stopPlaybackImmediately() {
+    _watchSession.leaving();
     _active = false;
     _appInForeground = false;
     _resumePlaybackOnRouteReturn = false;
@@ -714,6 +769,7 @@ class _SearchFeedScreenState extends State<SearchFeedScreen>
         state == AppLifecycleState.inactive ||
         state == AppLifecycleState.hidden) {
       if (!_appInForeground) return;
+      _watchSession.leaving();
       _appInForeground = false;
       _resumePlaybackOnForeground =
           (_controller?.value.isPlaying ?? false) ||
@@ -1106,6 +1162,7 @@ class _SearchFeedScreenState extends State<SearchFeedScreen>
       if (resume != null) {
         unawaited(_confirmResume(preloaded, resume));
       }
+      _recordPlaying();
       _startTimer();
       WakelockPlus.enable();
       if (preloadDetail != null) {
@@ -1414,6 +1471,7 @@ class _SearchFeedScreenState extends State<SearchFeedScreen>
     // index+1..+3; scheduling the same slots again here races it and leaks a
     // second initialized controller per swipe.
     _trimPreloadState(index);
+    _recordPlaying();
     _startTimer();
     WakelockPlus.enable();
     // ignore: unawaited_futures
@@ -1475,20 +1533,22 @@ class _SearchFeedScreenState extends State<SearchFeedScreen>
       return Future.value(prewarmed);
     }
     late final Future<VideoDetail> future;
-    future = _fetchDetail(url, item: item).then((detail) {
-      if (mounted &&
-          identical(_inflightDetails[index], future) &&
-          index < _items.length &&
-          _items[index].viewkey == item.viewkey) {
-        _detailCache[index] = detail;
-        _maybeExpandSeries(item, index);
-      }
-      return detail;
-    }).whenComplete(() {
-      if (identical(_inflightDetails[index], future)) {
-        _inflightDetails.remove(index);
-      }
-    });
+    future = _fetchDetail(url, item: item)
+        .then((detail) {
+          if (mounted &&
+              identical(_inflightDetails[index], future) &&
+              index < _items.length &&
+              _items[index].viewkey == item.viewkey) {
+            _detailCache[index] = detail;
+            _maybeExpandSeries(item, index);
+          }
+          return detail;
+        })
+        .whenComplete(() {
+          if (identical(_inflightDetails[index], future)) {
+            _inflightDetails.remove(index);
+          }
+        });
     _inflightDetails[index] = future;
     return future;
   }
@@ -1511,7 +1571,8 @@ class _SearchFeedScreenState extends State<SearchFeedScreen>
       if (fresh.streams.isNotEmpty &&
           !fresh.countryBlocked &&
           !fresh.unavailable) {
-        if (mounted && index < _items.length &&
+        if (mounted &&
+            index < _items.length &&
             _items[index].viewkey == item.viewkey) {
           _detailCache[index] = fresh;
         }
@@ -1910,6 +1971,7 @@ class _SearchFeedScreenState extends State<SearchFeedScreen>
   void _onPageChanged(int page) {
     if (_resyncingPage) return;
     if (page == _index) return;
+    _watchSession.leaving();
     _autoAdvancedPage = null;
     _speedBoostActive = false;
     _manualPaused = false;
@@ -2281,7 +2343,20 @@ class _SearchFeedScreenState extends State<SearchFeedScreen>
                   // 续播前必须按用户静音偏好重新应用，否则无声播放还显示
                   // 未静音图标。
                   unawaited(c.setVolume(_muted ? 0 : 1).catchError((_) {}));
-                  unawaited(c.play().catchError((_) {}));
+                  unawaited(
+                    c
+                        .play()
+                        .then((_) {
+                          if (_canRun && identical(c, _controller)) {
+                            _watchSession.resumed(
+                              _items[_index],
+                              siteId: _siteId,
+                              title: _detailCache[_index]?.title,
+                            );
+                          }
+                        })
+                        .catchError((_) {}),
+                  );
                   if (mounted) setState(() => _manualPaused = false);
                 }
               }
@@ -2312,6 +2387,7 @@ class _SearchFeedScreenState extends State<SearchFeedScreen>
                               roomUrl: _browserPageUrl!,
                               muted: _muted,
                               stripchatMode: false,
+                              onPlaying: _recordPlaying,
                             ),
                           ),
                         );
@@ -2351,9 +2427,7 @@ class _SearchFeedScreenState extends State<SearchFeedScreen>
                                     const SizedBox.shrink(),
                               ),
                             if (_pageLoading)
-                              const Center(
-                                child: CircularProgressIndicator(),
-                              ),
+                              const Center(child: CircularProgressIndicator()),
                           ],
                         ),
                       );
@@ -2375,6 +2449,7 @@ class _SearchFeedScreenState extends State<SearchFeedScreen>
                               roomUrl: _browserPageUrl!,
                               muted: _muted,
                               stripchatMode: false,
+                              onPlaying: _recordPlaying,
                             ),
                           ),
                         );
@@ -2413,9 +2488,7 @@ class _SearchFeedScreenState extends State<SearchFeedScreen>
                                     const SizedBox.shrink(),
                               ),
                             if (i == _index && _pageLoading)
-                              const Center(
-                                child: CircularProgressIndicator(),
-                              ),
+                              const Center(child: CircularProgressIndicator()),
                           ],
                         ),
                       );
@@ -2442,6 +2515,14 @@ class _SearchFeedScreenState extends State<SearchFeedScreen>
                         ),
                       ),
                     ),
+                  ),
+                if (widget.site?.kind != SiteKind.live &&
+                    (!immersive || _showExitButton) &&
+                    _items.isNotEmpty)
+                  VideoLikeButton(
+                    item: _items[_index],
+                    siteId: _siteId,
+                    immersive: immersive,
                   ),
                 if (immersive) ...[
                   // 横屏：点击屏幕显示/隐藏控制栏

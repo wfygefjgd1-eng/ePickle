@@ -51,8 +51,8 @@ Future<(AppSettings, LayoutSettings)> _start(
   PackageInfo.setMockInitialValues(
     appName: 'GaN',
     packageName: 'com.epickle.player',
-    version: '2.8.80',
-    buildNumber: '363',
+    version: '2.8.81',
+    buildNumber: '364',
     buildSignature: '',
   );
   final settings = AppSettings();
@@ -154,7 +154,7 @@ void main() {
       expect(s.appearance.tone, AppTone.blue);
       await _tap(t, find.text('完成'));
       expect(find.byTooltip('切换分组列表'), findsNothing);
-      expect(find.text('GaN 2.8.80'), findsOneWidget);
+      expect(find.text('GaN 2.8.81'), findsOneWidget);
       await _stop(t);
     },
   );
@@ -202,7 +202,7 @@ void main() {
       final sites = layout.enabledVideoSites;
       final lives = layout.enabledLiveSites;
       expect(find.text('GaN'), findsOneWidget);
-      expect(find.text('v2.8.80'), findsOneWidget);
+      expect(find.text('v2.8.81'), findsOneWidget);
       expect(
         t.getTopLeft(_key('open_${lives.first.id}')).dy,
         lessThan(t.getTopLeft(_key('open_${sites.first.id}')).dy),

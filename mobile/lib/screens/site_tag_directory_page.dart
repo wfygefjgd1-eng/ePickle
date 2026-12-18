@@ -209,15 +209,6 @@ class _SiteTagDirectoryPageState extends State<SiteTagDirectoryPage> {
     return (item) => api.resolveFeedDuration(widget.site, item);
   }
 
-  SearchSource get _playbackSource =>
-      switch (widget.site.parserId ?? widget.site.id) {
-        'pornhub' => SearchSource.ph,
-        'xvideos' => SearchSource.x,
-        'mitao' => SearchSource.zhong,
-        'huangguo' => SearchSource.huangguo,
-        _ => SearchSource.generic,
-      };
-
   Future<void> _chooseTag() async {
     final selected = await showModalBottomSheet<SiteTag>(
       context: context,
@@ -452,7 +443,7 @@ class _SiteTagDirectoryPageState extends State<SiteTagDirectoryPage> {
         MaterialPageRoute(
           builder: (_) => SearchFeedScreen(
             items: items,
-            source: _playbackSource,
+            source: SearchSource.forSite(widget.site),
             initialIndex: index,
             title: widget.site.name,
             site: widget.site,

@@ -50,6 +50,7 @@ class MirrorRanker {
   Future<void>? _loading;
   final Map<String, Map<String, _MirrorStats>> _bySite = {};
   Timer? _persistTimer;
+  bool _wiping = false;
   Future<void> _persistTail = Future.value();
 
   /// Manual base override per site (long-press on a card). Persisted per
@@ -111,6 +112,7 @@ class MirrorRanker {
   Future<void> _persistManualBases() async {
     try {
       final p = await SharedPreferences.getInstance();
+      if (_wiping) return;
       final key = manualStorageKeyFor(_platform);
       if (_manualBase.isEmpty) {
         await p.remove(key);
@@ -504,7 +506,17 @@ class MirrorRanker {
     }
   }
 
+  /// Stop late network responses from recreating cleared preferences.
+  Future<void> stopForWipe() async {
+    _wiping = true;
+    _persistTimer?.cancel();
+    await _persistTail;
+    _bySite.clear();
+    _manualBase.clear();
+  }
+
   void _schedulePersist() {
+    if (_wiping) return;
     _persistTimer?.cancel();
     _persistTimer = Timer(const Duration(milliseconds: 1200), () {
       // ignore: discarded_futures
@@ -517,6 +529,7 @@ class MirrorRanker {
     _persistTail = _persistTail.then((_) async {
       try {
         final p = await SharedPreferences.getInstance();
+        if (_wiping) return;
         final sites = <String, Object>{};
         _bySite.forEach((siteId, stats) {
           final entry = <String, Object>{};
@@ -534,6 +547,7 @@ class MirrorRanker {
 
   @visibleForTesting
   void reset() {
+    _wiping = false;
     _loaded = false;
     _bySite.clear();
     _manualBase.clear();

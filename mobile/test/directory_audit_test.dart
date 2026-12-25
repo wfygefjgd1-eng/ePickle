@@ -141,7 +141,7 @@ void main() {
             'redtube' => ['/categories'],
             'eporner' => ['/categories/'],
             'tnaflix' => ['/categories'],
-            'qinav' => ['/tags.html', '/site.html'],
+            'qinav' => ['/tags.html', '/category/1.html'],
             'ro85' => ['/tags/'],
             'stripchat' => ['/tags'],
             _ => ['/'],
@@ -185,17 +185,22 @@ void main() {
           dio.close(force: true);
         });
       }
-      // Keep each site sequential while allowing independent hosts to progress.
-      await Future.wait(
-        queues.map((jobs) async {
+      // Limit concurrent parsers so large pages from multiple sites do not
+      // cause unrelated requests to time out on slower machines.
+      final pending = queues.iterator;
+      Future<void> worker() async {
+        while (pending.moveNext()) {
+          final jobs = pending.current;
           for (final (index, job) in jobs.indexed) {
             if (retryPath != null && index > 0) {
               await Future<void>.delayed(const Duration(seconds: 4));
             }
             await job();
           }
-        }),
-      );
+        }
+      }
+
+      await Future.wait(List.generate(3, (_) => worker()));
       final rows = report
           .readAsLinesSync()
           .map((line) => jsonDecode(line) as Map)

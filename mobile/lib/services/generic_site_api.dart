@@ -464,7 +464,7 @@ class GenericSiteApi {
   static final _reUrlTrailingPunct = RegExp(r'[.,;)\]!?&]+$');
   // ---- 路由 tagId 形态判定 ----
   static final _reDigitsOnly = RegExp(r'^\d+$');
-  static final _reTagRange = RegExp(r'^\d+-\d+$');
+  static final _qinavCategory = RegExp(r'^category-(\d+)$');
   static final _reNumericTag3 = RegExp(r'^\d{3,}$');
   static final _reSlugTag = RegExp(r'^[a-z0-9-]+$');
   static final _reCjkTag12 = RegExp(r'^[\u4e00-\u9fffA-Za-z0-9]{1,12}$');
@@ -3880,29 +3880,29 @@ class GenericSiteApi {
           (b) => '$b/index.php/vod/type/id/$md91Id.html',
         ];
       case 'qinav':
-        // 路由实证（2026-11）：/new-{p}.html（页1=/new.html）、/hot-{p}.html、
-        // /like-{p}.html；今日热播 /rank/index.html（/{ymd}-{p}.html 日期不
-        // 固定，只取首页）。分类 tagId '1-27' → /site/1/27-{p}.html；热搜
-        // 标签 tagId（纯数字，/tags/ 索引页）→ /tags/{id}-{p}.html。
-        if (_reTagRange.hasMatch(tagId)) {
-          final parts = tagId.split('-');
-          return [
-            (b) => '$b/site/${parts[0]}/${parts[1]}-$p.html',
-            (b) => '$b/site/${parts[0]}/${parts[1]}.html',
-          ];
+        final category = _qinavCategory.firstMatch(tagId)?.group(1);
+        if (category != null) {
+          final suffix = p > 1 ? '-$p' : '';
+          return [(b) => '$b/category/$category$suffix.html'];
         }
         if (_reNumericTag3.hasMatch(tagId)) {
           return [
             (b) => p > 1 ? '$b/tags/$tagId-$p.html' : '$b/tags/$tagId.html',
           ];
         }
-        if (tagId == 'hot') {
-          return [(b) => p > 1 ? '$b/hot-$p.html' : '$b/hot.html'];
+        // /hot.html now aliases the latest feed. Use the daily chart
+        // for hot and the current year's chart for the overall ranking.
+        if (tagId == 'hot' || tagId == 'rank') {
+          final now = DateTime.now().toUtc().add(const Duration(hours: 8));
+          final day = now.toIso8601String().substring(0, 10).replaceAll('-', '');
+          final chart = tagId == 'rank' ? now.year.toString() : day;
+          if (tagId == 'hot' && p == 1) return [(b) => '$b/rank/index.html'];
+          final suffix = p > 1 ? '-$p' : '';
+          return [(b) => '$b/rank/$chart$suffix.html'];
         }
         if (tagId == 'like') {
           return [(b) => p > 1 ? '$b/like-$p.html' : '$b/like.html'];
         }
-        if (tagId == 'rank') return [(b) => '$b/rank/index.html'];
         return [(b) => p > 1 ? '$b/new-$p.html' : '$b/new.html'];
       case 'ro85':
         // KVS 路由实证（2026-11）：/top-rated/{p}/（最贊，分页到 592 页）、

@@ -164,16 +164,27 @@ void main() {
       expect(items.first.duration, '60:52');
     });
 
-    test('列表（热搜标签页）：数字 tagId → /tags/{id}.html', () async {
+    test('分类首屏、翻页与热搜标签使用各自的地址', () async {
       const html = '''
         <ul>
         <a title="" href="/video/107300.html"><li class="image"><img class="lazy" src="/static/loading.gif" img="https://qin.toolmm.com/upload/10/73/00.jpg"><span class="time"></span><span class="note">49:09</span></li><li class="title">按摩师老王偷拍实录：诱逼极品良家少妇初次下海破处</li></a>
         <li class="view"><u>2.1万</u></li>
         </ul>
       ''';
+      final category = qinav.directoryTags.firstWhere(
+        (tag) => tag.id.startsWith('category-'),
+      );
+      expect(category.id, 'category-1');
+      for (final page in [1, 2]) {
+        final suffix = page == 1 ? '' : '-2';
+        final results = await apiWith({
+          'https://www.qinav.com/category/1$suffix.html': html,
+        }).fetchFeed(qinav, tagId: category.id, page: page);
+        expect(results.single.url, 'https://www.qinav.com/video/107300.html');
+      }
       final items = await apiWith({
-        'https://www.qinav.com/tags/659787.html': html,
-      }).fetchFeed(qinav, tagId: '659787', page: 1);
+        'https://www.qinav.com/tags/691923.html': html,
+      }).fetchFeed(qinav, tagId: '691923', page: 1);
 
       expect(items.length, 1);
       expect(items.first.url, 'https://www.qinav.com/video/107300.html');

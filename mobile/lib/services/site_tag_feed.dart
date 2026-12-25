@@ -25,6 +25,67 @@ class SiteTagFeed {
   final MitaoApi _mitao;
   final HuangGuoApi _huangguo;
 
+  // Official category pages include relevant titles without a literal
+  // keyword match. Keep free-text filtering confined to search.
+  static const _phCategories = <String, int>{
+    'amateur': 3,
+    'verified-amateurs': 138,
+    'milf': 29,
+    'mature': 28,
+    'anal': 35,
+    'blowjob': 13,
+    'creampie': 15,
+    'cumshot': 16,
+    'ebony': 17,
+    'latina': 26,
+    'lesbian': 27,
+    'cartoon': 86,
+    'pov': 41,
+    'threesome': 65,
+    'orgy': 2,
+    'gangbang': 80,
+    'squirt': 69,
+    'feet': 93,
+    'fetish': 18,
+    'bondage': 10,
+    'big-ass': 4,
+    'big-tits': 8,
+    'small-tits': 59,
+    'blonde': 9,
+    'brunette': 11,
+    'red-head': 42,
+    'russian': 99,
+    'indian': 101,
+    'japanese': 111,
+    'korean': 103,
+    'interracial': 25,
+    'massage': 78,
+    'casting': 90,
+    'masturbation': 22,
+    'toys': 23,
+    'webcam': 61,
+    'vintage': 43,
+    'public': 24,
+    'pissing': 211,
+    'cuckold': 242,
+    'double-penetration': 72,
+    'role-play': 81,
+    'romantic': 522,
+    'striptease': 33,
+    'cosplay': 241,
+    'solo-female': 492,
+    'fisting': 19,
+    'fingering': 592,
+    'old-young': 181,
+    'step-fantasy': 444,
+    'party': 53,
+    'euro': 55,
+    'bukkake': 14,
+    'rough-sex': 67,
+    'compilation': 57,
+    'hardcore': 21,
+  };
+
   Future<List<VideoItem>> fetch(
     SiteDef site,
     SiteTag tag, {
@@ -41,6 +102,10 @@ class SiteTagFeed {
         }
         if (tag.id == 'asian') {
           return _phub.fetchAsian(limit: 40, exclude: exclude);
+        }
+        final category = _phCategories[tag.id];
+        if (category != null) {
+          return _phub.fetchCategory(category, page: page, exclude: exclude);
         }
         return _phub.search(_queryForTag(tag.id), page: page);
       case 'xvideos':

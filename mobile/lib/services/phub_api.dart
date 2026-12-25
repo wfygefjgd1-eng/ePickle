@@ -508,6 +508,18 @@ class PhubApi {
     return results;
   }
 
+  Future<List<VideoItem>> fetchCategory(
+    int id, {
+    required int page,
+    required Set<String> exclude,
+  }) async {
+    final html = await _getHtml(
+      '$_primaryHost/video?c=$id&page=$page',
+      endOn404: page > 1,
+    );
+    return _parseVideoListHtml(html, {...exclude}).take(40).toList();
+  }
+
   static final _searchList = RegExp(
     r'''<ul\b[^>]*\bid=["']videoListSearchResults["']''',
     caseSensitive: false,

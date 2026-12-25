@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:epickle/services/generic_site_api.dart';
 import 'package:epickle/services/mitao_api.dart';
 import 'package:epickle/services/phub_api.dart';
+import 'package:epickle/services/site_tag_feed.dart';
 import 'package:epickle/services/source_catalog.dart';
 import 'package:epickle/services/xvideos_api.dart';
 
@@ -55,6 +56,32 @@ void main() {
         contains('验证'),
       )),
     );
+  });
+
+  test('PH directory uses category pages and excludes seen results', () async {
+    final dio = Dio()
+      ..httpClientAdapter = _StatusAdapter(200, '''
+        <a href="/view_video.php?viewkey=first" title="First video">
+          <img src="https://fixture.test/a.jpg"><var class="duration">3:21</var>
+        </a>
+        <a href="/view_video.php?viewkey=second" title="Second video">
+          <img src="https://fixture.test/b.jpg"><var class="duration">4:50</var>
+        </a>
+      ''');
+    final requests = <Uri>[];
+    dio.interceptors.add(InterceptorsWrapper(onRequest: (options, handler) {
+      requests.add(options.uri);
+      handler.next(options);
+    }));
+    final feed = SiteTagFeed(phub: PhubApi(dio: dio));
+    final items = await feed.fetch(
+      SourceCatalog.pornhub,
+      const SiteTag(id: 'cosplay', label: 'Cosplay'),
+      page: 2,
+      exclude: const {'first'},
+    );
+    expect(requests.single.queryParameters, {'c': '241', 'page': '2'});
+    expect(items.single.viewkey, 'second');
   });
 
   test('PH search reads current and legacy durations and filters short clips',

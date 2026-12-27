@@ -1,0 +1,57 @@
+name: Windows playback and portable EXE
+on:
+  push:
+    branches: [desktop-2.8.87]
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v7
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.47.1
+          cache: true
+      - working-directory: mobile
+        run: |
+          flutter build windows --release -t tool/check_player.dart
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $probe = Start-Process -FilePath "build/windows/x64/runner/Release/GaN.exe" -WorkingDirectory $PWD -PassThru
+          if (!$probe.WaitForExit(90000)) { $probe.Kill($true); throw "Playback test timed out" }
+          Get-Content playback-check.txt
+          if ($probe.ExitCode -ne 0) { throw "Playback check failed" }
+          flutter build windows --release -t lib/main.dart
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $dir = "build/windows/x64/runner/Release"
+          $crt = Get-ChildItem "C:/Program Files/Microsoft Visual Studio/2022/Enterprise/VC/Redist/MSVC/*/x64/Microsoft.VC14*.CRT" -Directory | Sort-Object FullName -Descending | Select-Object -First 1
+          if (!$crt) { throw "Missing VC runtime" }
+          Copy-Item "$crt/*.dll" $dir
+          if (!(Test-Path "$dir/GaN.exe")) { throw "Missing player" }
+          if (!(Test-Path "C:/Program Files (x86)/NSIS/makensis.exe")) { choco install nsis -y }
+          & "C:/Program Files (x86)/NSIS/makensis.exe" windows/portable.nsi
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $process = Start-Process -FilePath "windows/GaN-Windows-x64.exe" -PassThru
+          try {
+            for ($i = 0; $i -lt 45; $i++) {
+              Start-Sleep -Seconds 1
+              $app = Get-Process -Name GaN -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 }
+              if ($app) { break }
+              if ($process.HasExited) { throw "Launcher exited before first frame" }
+            }
+            if (!$app) { throw "No player window after 45 seconds" }
+            Write-Host "Player window opened: $($app.MainWindowTitle)"
+          } finally {
+            if ($app) { $app.CloseMainWindow() | Out-Null }
+            if (!$process.WaitForExit(10000)) { $process.Kill($true) }
+          }
+          cd windows
+          $file = "GaN-Windows-x64.exe"
+          "$((Get-FileHash $file).Hash)  $file" | Set-Content SHA256-Windows.txt -Encoding ascii
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows-exe
+          path: |
+            mobile/windows/GaN-Windows-x64.exe
+            mobile/windows/SHA256-Windows.txt

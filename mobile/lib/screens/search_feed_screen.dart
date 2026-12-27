@@ -28,7 +28,6 @@ import '../services/source_catalog.dart';
 import '../services/watch_history.dart';
 import '../utils/http_headers.dart';
 import '../utils/playback_helpers.dart';
-import '../widgets/forward_45_icon.dart';
 import '../widgets/video_like_button.dart';
 import '../widgets/player_settings_sheet.dart';
 import '../widgets/stripchat_live_view.dart';
@@ -2131,39 +2130,6 @@ class _SearchFeedScreenState extends State<SearchFeedScreen>
     setState(() {});
   }
 
-  Future<void> _fastForward() async {
-    final c = _controller;
-    if (c == null || !c.value.isInitialized) return;
-    final duration = c.value.duration;
-    // 快进基准必须是可信播放头：seek 换段期间平台会报 ~0，用它算 +45s 会把
-    // 正在中段看的视频原地拉回开头附近。
-    final currentPos =
-        PlaybackHelpers.playhead(
-          c.value.position,
-          duration: duration,
-          lastGood: _lastGoodPos,
-        ) ??
-        _lastGoodPos;
-    if (currentPos == null) return;
-    final newPos = currentPos + const Duration(seconds: 45);
-    final target = newPos < duration ? newPos : duration;
-    _pinPlayhead(target, duration);
-
-    _seeking = true;
-    void settle() {
-      Future.delayed(const Duration(milliseconds: 120), () {
-        if (mounted) _seeking = false;
-      });
-    }
-
-    try {
-      await c.seekTo(target).timeout(const Duration(seconds: 4));
-      settle();
-    } catch (_) {
-      if (mounted) _seeking = false;
-    }
-  }
-
   void _onHorizontalDragStart(DragStartDetails details) {
     final ctrl = _controller;
     if (ctrl == null || !ctrl.value.isInitialized) return;
@@ -2302,9 +2268,6 @@ class _SearchFeedScreenState extends State<SearchFeedScreen>
         defaultTargetPlatform != TargetPlatform.iOS &&
             defaultTargetPlatform != TargetPlatform.windows ||
         context.select<AppSettings, bool>((s) => s.showMuteButton);
-    final showFFButton =
-        widget.site?.kind != SiteKind.live &&
-        defaultTargetPlatform == TargetPlatform.windows;
 
     final chrome = context.read<PlayerChrome>();
     return PopScope(
@@ -2528,8 +2491,9 @@ class _SearchFeedScreenState extends State<SearchFeedScreen>
                     siteId: _siteId,
                     immersive: immersive,
                   ),
-                if (mobilePlayer && showMuteButton)
-                  MobileMuteButton(
+                if (showMuteButton &&
+                    (mobilePlayer || !immersive || _showExitButton))
+                  PlayerMuteButton(
                     immersive: immersive,
                     muted: _muted,
                     onPressed: _toggleMute,
@@ -2608,9 +2572,7 @@ class _SearchFeedScreenState extends State<SearchFeedScreen>
                     left: defaultTargetPlatform == TargetPlatform.windows
                         ? 54
                         : 12,
-                    right: defaultTargetPlatform == TargetPlatform.windows
-                        ? 200
-                        : 12,
+                    right: 12,
                     top: 8,
                     child: SafeArea(
                       child: Column(
@@ -2728,45 +2690,6 @@ class _SearchFeedScreenState extends State<SearchFeedScreen>
                           : const SizedBox.shrink(),
                     ),
                   ),
-                  // 竖屏：快进 45 秒按钮（半透明，无背景，左下角，图标 3 倍）
-                  Positioned(
-                    left: 10,
-                    bottom: Forward45Icon.portraitBottom,
-                    child: SafeArea(
-                      child: showFFButton
-                          ? _MinimalButton(
-                              storageKey: 'search_ff_button_normal',
-                              defaultOffset: const Offset(
-                                10,
-                                Forward45Icon.portraitBottom,
-                              ),
-                              icon: Icons.fast_forward,
-                              iconSize: 84,
-                              numeral: '45',
-                              iconAlpha: Forward45Icon.idleAlpha,
-                              showShadow: false,
-                              onTap: _fastForward,
-                            )
-                          : const SizedBox.shrink(),
-                    ),
-                  ),
-                  if (!mobilePlayer)
-                    Positioned(
-                      right: 10,
-                      bottom: 80,
-                      child: SafeArea(
-                        child: showMuteButton
-                            ? _MinimalButton(
-                                storageKey: 'search_mute_button_normal',
-                                defaultOffset: const Offset(10, 80),
-                                icon: _muted
-                                    ? Icons.volume_off
-                                    : Icons.volume_up,
-                                onTap: _toggleMute,
-                              )
-                            : const SizedBox.shrink(),
-                      ),
-                    ),
                   if (widget.site?.kind != SiteKind.live)
                     Positioned(
                       left: 0,
@@ -2840,7 +2763,6 @@ class _SearchFeedScreenState extends State<SearchFeedScreen>
       context,
       player: this,
       qualityHeights: heights.isEmpty ? null : heights,
-      onFastForward: _fastForward,
       onQualityChanged: () {
         _sessionQualityCap = null;
         // Keep the playhead: a manual quality switch restarts from 0:00
@@ -2913,19 +2835,11 @@ class _MinimalButton extends StatefulWidget {
     required this.onTap,
     this.iconAlpha = 0.5,
     this.showShadow = true,
-    this.iconSize = 28,
-    this.numeral,
   });
 
   final String storageKey;
   final Offset defaultOffset;
 
-  /// 图标尺寸（默认 28；快进按钮传 84 ≈ 3 倍）。
-  final double iconSize;
-
-  /// 非空时渲染「数字 + 双三角」的自绘快进图标（Material 无 forward_45），
-  /// 数字显示 [numeral]，三角形用 [icon]。
-  final String? numeral;
   final IconData icon;
   final VoidCallback onTap;
   final double iconAlpha;
@@ -3015,26 +2929,16 @@ class _MinimalButtonState extends State<_MinimalButton> {
         child: AnimatedScale(
           scale: _isDragging ? 1.2 : 1.0,
           duration: const Duration(milliseconds: 150),
-          child: widget.numeral != null
-              ? Forward45Icon(
-                  size: widget.iconSize,
-                  color: _isDragging
-                      ? Colors.white.withValues(alpha: 0.9)
-                      : Colors.white.withValues(alpha: widget.iconAlpha),
-                  shadows: widget.showShadow
-                      ? const [Shadow(color: Colors.black45, blurRadius: 4)]
-                      : null,
-                )
-              : Icon(
-                  widget.icon,
-                  color: _isDragging
-                      ? Colors.white.withValues(alpha: 0.9)
-                      : Colors.white.withValues(alpha: widget.iconAlpha),
-                  size: widget.iconSize,
-                  shadows: widget.showShadow
-                      ? const [Shadow(color: Colors.black45, blurRadius: 4)]
-                      : null,
-                ),
+          child: Icon(
+            widget.icon,
+            color: _isDragging
+                ? Colors.white.withValues(alpha: 0.9)
+                : Colors.white.withValues(alpha: widget.iconAlpha),
+            size: 28,
+            shadows: widget.showShadow
+                ? const [Shadow(color: Colors.black45, blurRadius: 4)]
+                : null,
+          ),
         ),
       ),
     );

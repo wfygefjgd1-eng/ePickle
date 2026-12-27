@@ -29,7 +29,6 @@ Future<void> showPlayerSettingsSheet(
   BuildContext context, {
   RouteAware? player,
   VoidCallback? onQualityChanged,
-  VoidCallback? onFastForward,
   List<int>? qualityHeights,
 }) async {
   final options = <int>{

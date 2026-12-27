@@ -12,7 +12,6 @@ import '../models/video_item.dart';
 import '../services/app_settings.dart';
 import '../utils/http_headers.dart';
 import '../utils/playback_helpers.dart';
-import 'forward_45_icon.dart';
 import 'stripchat_live_view.dart';
 import 'video_like_button.dart';
 
@@ -40,7 +39,6 @@ class VideoPlayerPage extends StatefulWidget {
     required this.livePaused,
     required this.onPageChanged,
     required this.onMute,
-    required this.onFastForward,
     required this.onFullscreen,
     required this.onBack,
     required this.onOpenSettings,
@@ -72,7 +70,6 @@ class VideoPlayerPage extends StatefulWidget {
 
   final ValueChanged<int> onPageChanged;
   final VoidCallback onMute;
-  final VoidCallback onFastForward;
   final VoidCallback onFullscreen;
   final VoidCallback onBack;
   final VoidCallback onOpenSettings;
@@ -403,8 +400,6 @@ class _VideoPlayerPageState extends State<VideoPlayerPage> {
         defaultTargetPlatform != TargetPlatform.iOS &&
             defaultTargetPlatform != TargetPlatform.windows ||
         context.select<AppSettings, bool>((s) => s.showMuteButton);
-    final showFFButton =
-        !widget.isLive && defaultTargetPlatform == TargetPlatform.windows;
     return Stack(
       fit: StackFit.expand,
       children: [
@@ -446,8 +441,9 @@ class _VideoPlayerPageState extends State<VideoPlayerPage> {
             siteId: widget.siteId,
             immersive: widget.immersive,
           ),
-        if (mobilePlayer && showMuteButton)
-          MobileMuteButton(
+        if (showMuteButton &&
+            (mobilePlayer || !widget.immersive || _showExitButton))
+          PlayerMuteButton(
             immersive: widget.immersive,
             muted: widget.muted,
             onPressed: widget.onMute,
@@ -489,23 +485,6 @@ class _VideoPlayerPageState extends State<VideoPlayerPage> {
                       shadows: const [
                         Shadow(color: Colors.black45, blurRadius: 4),
                       ],
-                    ),
-                  ),
-                ),
-              ),
-            // 横屏：快进 45 秒按钮（左下角，图标 3 倍）
-            if (showFFButton)
-              Positioned(
-                left: 16,
-                bottom: Forward45Icon.landscapeBottom,
-                child: SafeArea(
-                  child: GestureDetector(
-                    onTap: widget.onFastForward,
-                    child: Forward45Icon(
-                      size: 84,
-                      color: Colors.white.withValues(
-                        alpha: Forward45Icon.idleAlpha,
-                      ),
                     ),
                   ),
                 ),
@@ -589,44 +568,6 @@ class _VideoPlayerPageState extends State<VideoPlayerPage> {
                   : const SizedBox.shrink(),
             ),
           ),
-          // 竖屏：快进 45 秒按钮（半透明，无背景，左下角，图标 3 倍）
-          Positioned(
-            left: 10,
-            bottom: Forward45Icon.portraitBottom,
-            child: SafeArea(
-              child: showFFButton
-                  ? _MinimalButton(
-                      storageKey: 'ff_button_normal',
-                      defaultOffset: const Offset(
-                        10,
-                        Forward45Icon.portraitBottom,
-                      ),
-                      anchorBottom: true,
-                      icon: Icons.fast_forward,
-                      iconSize: 84,
-                      numeral: '45',
-                      onTap: widget.onFastForward,
-                    )
-                  : const SizedBox.shrink(),
-            ),
-          ),
-          if (!mobilePlayer)
-            Positioned(
-              right: 10,
-              bottom: 80,
-              child: SafeArea(
-                child: showMuteButton
-                    ? _MinimalButton(
-                        storageKey: 'mute_button_normal',
-                        defaultOffset: const Offset(10, 80),
-                        anchorRight: true,
-                        anchorBottom: true,
-                        icon: widget.muted ? Icons.volume_off : Icons.volume_up,
-                        onTap: widget.onMute,
-                      )
-                    : const SizedBox.shrink(),
-              ),
-            ),
           if (!widget.isLive)
             Positioned(
               left: 0,
@@ -660,11 +601,7 @@ class _VideoPlayerPageState extends State<VideoPlayerPage> {
       left: widget.isLive || defaultTargetPlatform == TargetPlatform.windows
           ? 48
           : 10,
-      right: defaultTargetPlatform == TargetPlatform.windows
-          ? 200
-          : showFullscreenButton
-          ? 96
-          : 56,
+      right: showFullscreenButton ? 96 : 56,
       top: widget.isLive ? 14 : 8,
       child: SafeArea(
         child: Column(
@@ -731,9 +668,6 @@ class _MinimalButton extends StatefulWidget {
     required this.icon,
     required this.onTap,
     this.anchorRight = false,
-    this.anchorBottom = false,
-    this.iconSize = 28,
-    this.numeral,
   });
 
   final String storageKey;
@@ -741,16 +675,7 @@ class _MinimalButton extends StatefulWidget {
   final IconData icon;
   final VoidCallback onTap;
   // defaultOffset 是按钮锚点相对的字段：anchorRight 时为距右边的距离，
-  // anchorBottom 时为距底边的距离（与外层 Positioned 的语义一致）。
   final bool anchorRight;
-  final bool anchorBottom;
-
-  /// 图标尺寸（默认 28；快进按钮传 84 ≈ 3 倍）。
-  final double iconSize;
-
-  /// 非空时渲染「数字 + 双三角」的自绘快进图标（Material 无 forward_45），
-  /// 数字显示 [numeral]，三角形用 [icon]。
-  final String? numeral;
 
   @override
   State<_MinimalButton> createState() => _MinimalButtonState();
@@ -826,35 +751,22 @@ class _MinimalButtonState extends State<_MinimalButton> {
       minLeft = 0.0;
       maxLeft = size.width - pad.right - btn - pad.left;
     }
-    final double minTop;
-    final double maxTop;
-    if (widget.anchorBottom) {
-      // real.top = model.top - pad.bottom
-      minTop = pad.top + pad.bottom;
-      maxTop = size.height - btn;
-    } else {
-      // real.top = model.top + pad.top
-      minTop = 0.0;
-      maxTop = size.height - pad.bottom - btn - pad.top;
-    }
+    const minTop = 0.0;
+    final maxTop = size.height - pad.bottom - btn - pad.top;
     // 右/底锚定时 defaultOffset 是距右/底边的距离，先换算成左/上边缘的
     // 绝对坐标（差一个按钮宽度），否则 o=0 不满足 clamp 恒等式，
     // 首次拖动会把按钮瞬移 30px 并持久化。
     final absLeft = widget.anchorRight
         ? size.width - widget.defaultOffset.dx - btn + o.dx
         : widget.defaultOffset.dx + o.dx;
-    final absTop = widget.anchorBottom
-        ? size.height - widget.defaultOffset.dy - btn + o.dy
-        : widget.defaultOffset.dy + o.dy;
+    final absTop = widget.defaultOffset.dy + o.dy;
     final clampedLeft = absLeft.clamp(minLeft, maxLeft);
     final clampedTop = absTop.clamp(minTop, maxTop);
     return Offset(
       widget.anchorRight
           ? clampedLeft - (size.width - widget.defaultOffset.dx - btn)
           : clampedLeft - widget.defaultOffset.dx,
-      widget.anchorBottom
-          ? clampedTop - (size.height - widget.defaultOffset.dy - btn)
-          : clampedTop - widget.defaultOffset.dy,
+      clampedTop - widget.defaultOffset.dy,
     );
   }
 
@@ -913,25 +825,14 @@ class _MinimalButtonState extends State<_MinimalButton> {
             builder: (_, pressing, __) => AnimatedScale(
               scale: pressing ? 1.2 : 1.0,
               duration: const Duration(milliseconds: 150),
-              child: widget.numeral != null
-                  ? Forward45Icon(
-                      size: widget.iconSize,
-                      color: pressing
-                          ? Colors.white.withValues(alpha: 0.9)
-                          : Colors.white.withValues(
-                              alpha: Forward45Icon.idleAlpha,
-                            ),
-                    )
-                  : Icon(
-                      widget.icon,
-                      color: pressing
-                          ? Colors.white.withValues(alpha: 0.9)
-                          : Colors.white.withValues(alpha: 0.5),
-                      size: widget.iconSize,
-                      shadows: const [
-                        Shadow(color: Colors.black45, blurRadius: 4),
-                      ],
-                    ),
+              child: Icon(
+                widget.icon,
+                color: pressing
+                    ? Colors.white.withValues(alpha: 0.9)
+                    : Colors.white.withValues(alpha: 0.5),
+                size: 28,
+                shadows: const [Shadow(color: Colors.black45, blurRadius: 4)],
+              ),
             ),
           ),
         ),

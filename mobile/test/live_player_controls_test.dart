@@ -1,5 +1,4 @@
 import 'package:epickle/services/app_settings.dart';
-import 'package:epickle/widgets/forward_45_icon.dart';
 import 'package:epickle/widgets/video_player_page.dart';
 import 'package:epickle/utils/playback_helpers.dart';
 import 'package:flutter/material.dart';
@@ -45,7 +44,6 @@ void main() {
                     livePaused: false,
                     onPageChanged: (_) {},
                     onMute: () => taps++,
-                    onFastForward: () {},
                     onFullscreen: () {},
                     onBack: () {},
                     onOpenSettings: () {},
@@ -67,7 +65,7 @@ void main() {
             find.byIcon(Icons.settings),
             live ? findsNothing : findsOneWidget,
           );
-          expect(find.byType(Forward45Icon), findsNothing);
+          expect(find.byIcon(Icons.fast_forward), findsNothing);
           final mute = find.byKey(const ValueKey('player_mute'));
           expect(mute, findsOneWidget);
           expect(tester.getSize(mute), const Size.square(84));

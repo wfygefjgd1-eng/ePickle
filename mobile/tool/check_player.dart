@@ -1,0 +1,109 @@
+// Windows-only release check. Uses a local silent video and no external sites.
+import 'dart:async';
+import 'dart:io';
+
+import 'package:epickle/widgets/windows_web_video.dart';
+import 'package:flutter/material.dart';
+import 'package:video_player/video_player.dart';
+import 'package:video_player_media_kit/video_player_media_kit.dart';
+
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  VideoPlayerMediaKit.ensureInitialized(windows: true);
+  final report = File('playback-check.txt');
+  void log(String text) =>
+      report.writeAsStringSync('$text\n', mode: FileMode.append, flush: true);
+  try {
+    final video = File('tool/portrait.mp4').absolute;
+    final player = VideoPlayerController.file(video);
+    runApp(MaterialApp(home: Scaffold(body: VideoPlayer(player))));
+    await player.initialize().timeout(const Duration(seconds: 20));
+    if (player.value.size != const Size(180, 320)) {
+      throw StateError('Invalid video dimensions: ${player.value.size}');
+    }
+    await player.play();
+    await Future<void>.delayed(const Duration(milliseconds: 600));
+    if ((await player.position ?? Duration.zero) <= Duration.zero) {
+      throw StateError('Playback did not advance');
+    }
+    log('Native video playing: 180x320');
+    runApp(const SizedBox.shrink());
+    await WidgetsBinding.instance.endOfFrame;
+    await player.dispose();
+
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    final uri = 'http://127.0.0.1:${server.port}/';
+    server.listen((req) async {
+      final res = req.response;
+      res.headers.contentType = ContentType.html;
+      res.write('''<!doctype html><html><body>
+        <video style="display:none"></video>
+        <button id="start" onclick="startPlayer()">Play local clip</button>
+        <script>
+        function startPlayer() {
+          const canvas=document.createElement('canvas');
+          canvas.width=180;canvas.height=320;
+          const ctx=canvas.getContext('2d');
+          setInterval(()=>{ ctx.fillStyle = Date.now()%1000<500?'red':'blue';ctx.fillRect(0,0,180,320); },50);
+          const v=document.createElement('video');
+          v.muted=true; v.autoplay=true; v.srcObject=canvas.captureStream(20);
+          document.body.appendChild(v);
+        }
+        </script></body></html>''');
+      await res.close();
+    });
+    final key = GlobalKey<WindowsWebVideoState>();
+    final ready = Completer<void>();
+    runApp(
+      MaterialApp(
+        home: Scaffold(
+          body: WindowsWebVideo(
+            key: key,
+            url: uri,
+            muted: true,
+            onPlaying: () {
+              if (!ready.isCompleted) ready.complete();
+            },
+            onFailure: (s) {
+              log(s);
+              exit(2);
+            },
+          ),
+        ),
+      ),
+    );
+    await WidgetsBinding.instance.endOfFrame;
+    final controller = key.currentState!.browser;
+    await controller.ready.timeout(const Duration(seconds: 15));
+    for (int i = 0; i < 40; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+      if (await controller.executeScript(
+            "!!document.getElementById('start')",
+          ) ==
+          true) {
+        break;
+      }
+    }
+    if (ready.isCompleted) {
+      throw StateError('Hidden video incorrectly reported playback');
+    }
+    await controller.executeScript("document.getElementById('start').click()");
+    await ready.future.timeout(const Duration(seconds: 15));
+    log(
+      'WebView2: user-initiated delayed portrait stream selected over hidden video',
+    );
+    await key.currentState!.syncVideo(pause: true);
+    await Future<void>.delayed(const Duration(seconds: 1));
+    if (await controller.executeScript(
+          "document.querySelectorAll('video')[1].paused",
+        ) !=
+        true) {
+      throw StateError('Pause failed');
+    }
+    log('WebView2 pause OK');
+    exit(0);
+  } catch (e, st) {
+    log('$e\n$st');
+    exit(1);
+  }
+}

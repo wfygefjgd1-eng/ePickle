@@ -256,6 +256,16 @@ void main() {
     }),
   );
 
+  testWidgets('Windows opens all enabled cards without a fold switch', (
+    t,
+  ) async {
+    final (_, layout) = await _start(t);
+    expect(layout.enabledVideoSites.length, greaterThan(8));
+    expect(_key('open_${layout.enabledVideoSites.last.id}'), findsOneWidget);
+    expect(_key('platform_fold'), findsNothing);
+    await _stop(t);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
+
   testWidgets(
     'home fold and quick switch survive restart without changing other layouts',
     (t) async {

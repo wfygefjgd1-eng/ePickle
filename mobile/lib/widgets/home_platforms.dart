@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -43,7 +44,9 @@ class HomePlatforms extends StatelessWidget {
       (s) => s.manualMirrorEnabled,
     );
     final original = appearance.home == HomeLayout.original;
-    final foldable = sites.length > _preview;
+    final foldable =
+        defaultTargetPlatform != TargetPlatform.windows &&
+        sites.length > _preview;
     final visible = foldable && !expanded
         ? sites.take(_preview).toList()
         : sites;

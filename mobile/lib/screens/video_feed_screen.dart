@@ -2576,40 +2576,6 @@ class VideoFeedScreenState extends State<VideoFeedScreen>
     setState(() {});
   }
 
-  Future<void> _fastForward() async {
-    final c = _controller;
-    if (c == null || !c.value.isInitialized) return;
-    final duration = c.value.duration;
-    // 快进基准必须是可信播放头：seek 换段期间平台会报 ~0，用它算 +45s 会把
-    // 正在中段看的视频原地拉回开头附近。
-    final currentPos =
-        PlaybackHelpers.playhead(
-          c.value.position,
-          duration: duration,
-          lastGood: _lastGoodPos,
-        ) ??
-        _lastGoodPos;
-    if (currentPos == null) return;
-    final newPos = currentPos + const Duration(seconds: 45);
-    final target = newPos < duration ? newPos : duration;
-    _pinPlayhead(target, duration);
-
-    _seeking = true;
-    void settle() {
-      Future.delayed(const Duration(milliseconds: 120), () {
-        if (mounted) _seeking = false;
-      });
-    }
-
-    try {
-      await c.seekTo(target).timeout(const Duration(seconds: 4));
-      settle();
-    } catch (_) {
-      // Controller swapped / disposed mid-seek: never leave _seeking stuck.
-      if (mounted) _seeking = false;
-    }
-  }
-
   Future<void> _maybeAutoLowerQuality() async {
     if (!mounted || _stallLowering || _stallLoweredForItem) return;
     final enabled =
@@ -2665,7 +2631,6 @@ class VideoFeedScreenState extends State<VideoFeedScreen>
       context,
       player: this,
       qualityHeights: heights.isEmpty ? null : heights,
-      onFastForward: _fastForward,
       onQualityChanged: () {
         _sessionQualityCap = null;
         // Keep the playhead: a manual quality switch restarts from 0:00
@@ -2813,7 +2778,6 @@ class VideoFeedScreenState extends State<VideoFeedScreen>
               livePaused: _livePaused,
               onPageChanged: _onPageChanged,
               onMute: _toggleMute,
-              onFastForward: _fastForward,
               onFullscreen: _toggleFullscreen,
               onBack: _exitAfterStopping,
               onOpenSettings: _openPlayerSettings,

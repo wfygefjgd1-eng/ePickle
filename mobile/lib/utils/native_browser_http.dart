@@ -87,13 +87,15 @@ class NativeBrowserHttp {
     try {
       await browser.initialize().timeout(timeout);
       await browser.setPopupWindowPolicy(WebviewPopupWindowPolicy.deny);
-      final agent = headers['User-Agent'];
+      final agent = headers['User-Agent'] ?? headers['user-agent'];
       if (agent != null) await browser.setUserAgent(agent);
       final loaded = browser.loadingState.firstWhere(
         (state) => state == LoadingState.navigationCompleted,
       );
       await browser.loadUrl(url);
       await loaded.timeout(timeout);
+      // Match WKWebView's post-navigation window for async player setup.
+      await Future<void>.delayed(const Duration(milliseconds: 800));
       final page = await browser.executeScript(
         '[location.href, document.documentElement.outerHTML, document.cookie]',
       );

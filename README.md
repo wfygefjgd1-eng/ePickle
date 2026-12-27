@@ -10,9 +10,13 @@
 
 > 本仓库是 **ePickle**（原 PHUB Player）。隐私浏览器是**另一个项目**，勿与本应用显示名/发布文案混用。
 
+**移动端升级提醒**　2.8.88 默认开启「冷启动自动重置」。升级后第一次启动也会清除历史、搜索、喜欢、登录状态、自定义平台、设置和缓存。请在升级前保存需要的内容。可在首页最后一张卡片下方关闭，选择会保留。切回前台不会触发重置。
+
 ### Windows x64
 
-从 [Releases](https://github.com/wfygefjgd1-eng/ePickle/releases) 下载 GaN-Windows-x64.exe，双击运行。程序自动解压到临时目录，包含播放器、解码器及 VC 运行库。网页播放使用系统 Microsoft Edge WebView2。设置和历史记录保存在当前用户目录。
+Windows 2.8.87 修订版使用 `windows-2.8.87-fixes` 分支。首页不再预热各平台和后续视频。自动画质优先高清，原生播放器显示解码尺寸及接收速率。点播未获取到视频源时可手动重试或打开网页。
+
+从 [Releases](https://github.com/wfygefjgd1-eng/ePickle/releases/tag/v2.8.87) 下载 GaN-Windows-x64.exe，双击运行。程序自动解压到临时目录，包含播放器、解码器及 VC 运行库。网页播放使用系统 Microsoft Edge WebView2。设置和历史记录保存在当前用户目录。
 
 鼠标拖动翻页，视频根据实际宽高等比显示，左下角按钮每次顺时针旋转 90°。Windows 开发环境使用 Flutter、Visual Studio 的 C++ 桌面开发工具和 NSIS，执行 `flutter build windows --release`，便携版打包步骤见 GitHub Actions。
 

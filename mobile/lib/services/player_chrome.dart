@@ -45,6 +45,12 @@ class PlayerChrome extends ChangeNotifier {
     }
     _immersive = true;
     notifyListeners();
+    if (Platform.isWindows) {
+      await const MethodChannel(
+        "gan/windows",
+      ).invokeMethod<void>("fullscreen", true);
+      return;
+    }
     try {
       await SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
     } catch (_) {}
@@ -62,6 +68,12 @@ class PlayerChrome extends ChangeNotifier {
     _immersive = false;
     _landscapeSide = null;
     notifyListeners();
+    if (Platform.isWindows) {
+      await const MethodChannel(
+        "gan/windows",
+      ).invokeMethod<void>("fullscreen", false);
+      return;
+    }
     try {
       await SystemChrome.setEnabledSystemUIMode(
         SystemUiMode.manual,

@@ -1,25 +1,22 @@
 # ePickle
 
-多源视频播放器 — 桌面版 (Python) + 移动版 (Flutter)
+多源视频播放器 — Windows、iOS 和 Android 共用 Flutter 工程
 
 ## 版本
 
-移动端应用名为 **GaN**，版本以 [mobile/pubspec.yaml](mobile/pubspec.yaml) 的 `version` 字段为准。
+应用名为 **GaN**，版本以 [mobile/pubspec.yaml](mobile/pubspec.yaml) 的 `version` 字段为准。
 
 **发布说明 / 版本对照：** 见 [CHANGELOG.md](./CHANGELOG.md)
 
 > 本仓库是 **ePickle**（原 PHUB Player）。隐私浏览器是**另一个项目**，勿与本应用显示名/发布文案混用。
 
-### Desktop (Python)
-桌面端 GUI 应用，支持浏览、搜索、播放、字幕翻译。
+### Windows x64
 
-```bash
-python phub_gui_v2.py
-```
+从 [Releases](https://github.com/wfygefjgd1-eng/ePickle/releases) 下载 GaN-Windows-x64.exe，双击运行。程序自动解压到临时目录，包含播放器、解码器及 VC 运行库。网页播放使用系统 Microsoft Edge WebView2。设置和历史记录保存在当前用户目录。
 
-### Mobile (Flutter)
-GaN 支持 Android 和 iOS，详见 [移动端发布说明](docs/releases/v2.8.82.md)。
+鼠标拖动翻页，视频根据实际宽高等比显示，右上角按钮每次顺时针旋转 90°。Windows 开发环境使用 Flutter、Visual Studio 的 C++ 桌面开发工具和 NSIS，执行 `flutter build windows --release`，便携版打包步骤见 GitHub Actions。
 
+### GaN
 - 在首页搜索所有启用的点播和直播平台。中文站点保留原词，其他站点按需翻译。站点访问限制和房间状态会影响结果。
 - 首页「历史记录」和「喜欢」入口可在「设置 → 外观与布局」中隐藏。两份列表也可通过「设置 → 隐私」访问。点击标题播放后，返回会保留原列表。
 - 仅记录点播历史，最多 100 条。点播和直播均可点爱心加入喜欢。记录保存在本机，缺少中文的点播标题会按需提交给现有的 Google 翻译服务。
@@ -44,9 +41,8 @@ flutter build ios --release
 ## 目录结构
 
 ```
-├── phub_gui_v2.py          # 桌面主程序
-├── subtitle_translator.py  # 字幕翻译
-├── mobile/                 # Flutter 移动端
+├── mobile/                 # Flutter 三端共用工程
+│   ├── windows/
 │   ├── lib/
 │   │   ├── main.dart
 │   │   ├── screens/        # 推荐 / 搜索 / 播放
@@ -63,7 +59,6 @@ flutter build ios --release
 - 中文搜索，移动端按平台选择原词或译词
 - HLS 多清晰度播放
 - 标题批量翻译（Google 免费接口）
-- 下载管理
 
 ## 免责声明
 

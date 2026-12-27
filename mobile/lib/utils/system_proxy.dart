@@ -33,6 +33,34 @@ class SystemProxy {
   /// Other platforms: only env vars. TUN mode usually has no proxy → null → DIRECT.
   static Future<SystemProxyInfo?> detect() async {
     if (kIsWeb) return null;
+    if (Platform.isWindows) {
+      try {
+        final raw = await const MethodChannel(
+          'gan/windows',
+        ).invokeMethod<String>('proxy');
+        final entries = (raw ?? '').split(';');
+        for (final prefix in ['https=', 'http=', '']) {
+          for (final entry in entries) {
+            final value = entry.trim();
+            if (!value.startsWith(prefix) ||
+                (prefix.isEmpty && value.contains('='))) {
+              continue;
+            }
+            final parsed = _parseProxyUri(value.substring(prefix.length));
+            if (parsed != null) {
+              return SystemProxyInfo(
+                host: parsed.host,
+                port: parsed.port,
+                type: parsed.type,
+                source: 'Windows',
+              );
+            }
+          }
+        }
+      } catch (_) {
+        // Fall through to environment variables.
+      }
+    }
 
     if (!kIsWeb && (Platform.isAndroid || Platform.isIOS)) {
       try {

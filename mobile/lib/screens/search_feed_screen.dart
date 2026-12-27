@@ -2599,8 +2599,12 @@ class _SearchFeedScreenState extends State<SearchFeedScreen>
                   ],
                 ] else ...[
                   Positioned(
-                    left: 12,
-                    right: 12,
+                    left: defaultTargetPlatform == TargetPlatform.windows
+                        ? 54
+                        : 12,
+                    right: defaultTargetPlatform == TargetPlatform.windows
+                        ? 200
+                        : 12,
                     top: 8,
                     child: SafeArea(
                       child: Column(

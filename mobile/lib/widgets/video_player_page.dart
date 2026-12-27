@@ -528,7 +528,11 @@ class _VideoPlayerPageState extends State<VideoPlayerPage> {
           _buildTopBar(showFullscreenButton: showFullscreenButton),
           // A room opened from history may be offline and has no next page.
           // Always keep an explicit way back, including during connection.
-          if (widget.isLive)
+          if (widget.isLive ||
+              (defaultTargetPlatform == TargetPlatform.windows &&
+                  context.select<AppSettings, bool>(
+                    (s) => s.showSiteBackButton,
+                  )))
             Positioned(
               left: 0,
               top: 0,
@@ -647,8 +651,14 @@ class _VideoPlayerPageState extends State<VideoPlayerPage> {
               ? widget.items[widget.currentIndex].title
               : '');
     return Positioned(
-      left: widget.isLive ? 48 : 10,
-      right: showFullscreenButton ? 96 : 56,
+      left: widget.isLive || defaultTargetPlatform == TargetPlatform.windows
+          ? 48
+          : 10,
+      right: defaultTargetPlatform == TargetPlatform.windows
+          ? 200
+          : showFullscreenButton
+          ? 96
+          : 56,
       top: widget.isLive ? 14 : 8,
       child: SafeArea(
         child: Column(

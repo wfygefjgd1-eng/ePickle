@@ -65,7 +65,6 @@ class AppSettings extends ChangeNotifier {
   static const _kSkipTier3Sec = 'skip_tier3_sec';
   static const _kSkipTier4At = 'skip_tier4_at';
   static const _kSkipTier4Sec = 'skip_tier4_sec';
-  static const _kShowFastForwardButton = 'show_fastforward_button';
   static const _kMuted = 'playback_muted';
   static const _kQualityCap = 'quality_cap_height'; // 0=auto preferred
   static const _kShowSiteBackButton = 'show_site_back_button';
@@ -88,7 +87,6 @@ class AppSettings extends ChangeNotifier {
   bool _ready = false;
   bool _autoRotate = true;
   bool _autoLowerOnStall = true;
-  bool _showFastForwardButton = true;
   bool _manualMirrorEnabled = false;
   bool _aggressivePrewarm = true;
 
@@ -125,7 +123,6 @@ class AppSettings extends ChangeNotifier {
   bool get ready => _ready;
   bool get autoRotate => _autoRotate;
   bool get autoLowerOnStall => _autoLowerOnStall;
-  bool get showFastForwardButton => _showFastForwardButton;
   String get huangguoDomain => _huangguoDomain;
 
   /// 长按首页卡片手动更换站点域名的功能开关（默认关）。
@@ -162,16 +159,13 @@ class AppSettings extends ChangeNotifier {
       _skipIntro = p.getBool(_kSkipIntro) ?? true;
       _muted = p.getBool(_kMuted) ?? false;
       _qualityCap = p.getInt(_kQualityCap) ?? 0;
-      final iosDefault =
-          defaultTargetPlatform == TargetPlatform.iOS ||
-          defaultTargetPlatform == TargetPlatform.windows;
+      final iosDefault = defaultTargetPlatform == TargetPlatform.iOS;
       _showSiteBackButton = p.getBool(_kShowSiteBackButton) ?? !iosDefault;
       _showSearchBackButton = p.getBool(_kShowSearchBackButton) ?? !iosDefault;
       _showFullscreenButton = p.getBool(_kShowFullscreenButton) ?? !iosDefault;
       _showMuteButton = p.getBool(_kShowMuteButton) ?? !iosDefault;
       _autoRotate = p.getBool(_kAutoRotate) ?? true;
       _autoLowerOnStall = p.getBool(_kAutoLowerOnStall) ?? true;
-      _showFastForwardButton = p.getBool(_kShowFastForwardButton) ?? true;
       _manualMirrorEnabled = p.getBool(_kManualMirror) ?? false;
       _aggressivePrewarm = p.getBool(_kAggressivePrewarm) ?? true;
       _skipIntroMinSec = (p.getInt(_kSkipIntroMinSec) ?? 45).clamp(5, 7200);
@@ -316,13 +310,6 @@ class AppSettings extends ChangeNotifier {
     v,
     current: _showMuteButton,
     apply: (n) => _showMuteButton = n,
-  );
-
-  Future<void> setShowFastForwardButton(bool v) => _setBool(
-    _kShowFastForwardButton,
-    v,
-    current: _showFastForwardButton,
-    apply: (n) => _showFastForwardButton = n,
   );
 
   Future<void> setSkipIntroMinSec(int v) =>

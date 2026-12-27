@@ -1,3 +1,9 @@
+import 'dart:io';
+import 'package:dio/dio.dart';
+import 'package:pointycastle/export.dart'
+    show CBCBlockCipher, AESEngine, ParametersWithIV, KeyParameter;
+import 'package:webview_windows/webview_windows.dart';
+import 'http_client.dart';
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
@@ -54,6 +60,9 @@ class NativeBrowserHttp {
     required Duration timeout,
   }) async {
     try {
+      if (Platform.isWindows) {
+        return null; // render() supplies the browser fallback.
+      }
       final raw = await _channel.invokeMapMethod<String, dynamic>('get', {
         'url': url,
         'headers': headers,
@@ -69,6 +78,44 @@ class NativeBrowserHttp {
     }
   }
 
+  static Future<NativeBrowserHttpResponse?> _windowsPage(
+    String url,
+    Map<String, String> headers,
+    Duration timeout,
+  ) async {
+    final browser = WebviewController();
+    try {
+      await browser.initialize().timeout(timeout);
+      await browser.setPopupWindowPolicy(WebviewPopupWindowPolicy.deny);
+      final agent = headers['User-Agent'];
+      if (agent != null) await browser.setUserAgent(agent);
+      final loaded = browser.loadingState.firstWhere(
+        (state) => state == LoadingState.navigationCompleted,
+      );
+      await browser.loadUrl(url);
+      await loaded.timeout(timeout);
+      final page = await browser.executeScript(
+        '[location.href, document.documentElement.outerHTML, document.cookie]',
+      );
+      if (page is! List || page.length != 3) return null;
+      final cookies = <String, String>{};
+      for (final pair in (page[2] as String).split(';')) {
+        final i = pair.indexOf('=');
+        if (i > 0) cookies[pair.substring(0, i).trim()] = pair.substring(i + 1);
+      }
+      return NativeBrowserHttpResponse(
+        statusCode: 200,
+        body: page[1],
+        finalUrl: page[0],
+        cookies: cookies,
+      );
+    } catch (_) {
+      return null;
+    } finally {
+      unawaited(browser.dispose().catchError((Object _) {}));
+    }
+  }
+
   /// Uses the app's real WebView engine when a page needs JavaScript or a
   /// browser challenge before its final DOM becomes available.
   static Future<NativeBrowserHttpResponse?> render(
@@ -78,6 +125,9 @@ class NativeBrowserHttp {
   }) async {
     await _acquireRenderSlot();
     try {
+      if (Platform.isWindows) {
+        return await _windowsPage(url, headers, timeout).timeout(timeout);
+      }
       // Dart-side deadline on top of the native timeout: a wedged WKWebView
       // must never hold one of the two render slots forever. The late native
       // reply (if any) is dropped by the platform channel.
@@ -115,15 +165,50 @@ class NativeBrowserHttp {
     String? aesKeyHex,
     String? aesIvHex,
   }) async {
+    if (Platform.isWindows) {
+      final client = AppHttpClient.create(
+        headers: headers,
+        connectTimeout: timeout,
+        receiveTimeout: timeout,
+      );
+      try {
+        final response = await client
+            .get<List<int>>(
+              url,
+              options: Options(responseType: ResponseType.bytes),
+            )
+            .timeout(timeout);
+        final data = Uint8List.fromList(response.data ?? const []);
+        if (aesKeyHex == null || aesIvHex == null || data.isEmpty) return data;
+        // Match the iOS loader's ASCII parameters and no-padding mode.
+        final cipher = CBCBlockCipher(AESEngine())
+          ..init(
+            false,
+            ParametersWithIV(
+              KeyParameter(Uint8List.fromList(aesKeyHex.codeUnits)),
+              Uint8List.fromList(aesIvHex.codeUnits),
+            ),
+          );
+        if (data.length % cipher.blockSize != 0) return null;
+        final output = Uint8List(data.length);
+        for (int i = 0; i < data.length; i += cipher.blockSize) {
+          cipher.processBlock(data, i, output, i);
+        }
+        return output;
+      } catch (_) {
+        return null;
+      } finally {
+        client.close(force: true);
+      }
+    }
     try {
-      final raw = await _channel
-          .invokeMethod<Uint8List>('getBytes', {
-            'url': url,
-            'headers': headers,
-            'timeoutMs': timeout.inMilliseconds,
-            if (aesKeyHex != null) 'aesKeyHex': aesKeyHex,
-            if (aesIvHex != null) 'aesIvHex': aesIvHex,
-          });
+      final raw = await _channel.invokeMethod<Uint8List>('getBytes', {
+        'url': url,
+        'headers': headers,
+        'timeoutMs': timeout.inMilliseconds,
+        if (aesKeyHex != null) 'aesKeyHex': aesKeyHex,
+        if (aesIvHex != null) 'aesIvHex': aesIvHex,
+      });
       return raw;
     } on PlatformException catch (e) {
       // Includes native "native_http_decrypt_failed" (AES key/iv mismatch or
@@ -138,7 +223,10 @@ class NativeBrowserHttp {
     }
   }
 
-  static NativeBrowserHttpResponse _parse(String url, Map<String, dynamic> raw) {
+  static NativeBrowserHttpResponse _parse(
+    String url,
+    Map<String, dynamic> raw,
+  ) {
     final cookieMap = <String, String>{};
     final cookies = raw['cookies'];
     if (cookies is Map) {

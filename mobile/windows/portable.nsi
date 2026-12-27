@@ -1,4 +1,5 @@
 Unicode true
+Icon "runner\resources\app_icon.ico"
 Name "GaN"
 OutFile "GaN-Windows-x64.exe"
 RequestExecutionLevel user

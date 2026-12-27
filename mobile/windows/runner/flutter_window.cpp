@@ -1,4 +1,8 @@
 #include "flutter_window.h"
+#include <flutter/method_channel.h>
+#include <flutter/standard_method_codec.h>
+#include <winhttp.h>
+#include "utils.h"
 
 #include <optional>
 
@@ -25,6 +29,48 @@ bool FlutterWindow::OnCreate() {
     return false;
   }
   RegisterPlugins(flutter_controller_->engine());
+  flutter::MethodChannel<flutter::EncodableValue> desktop(
+      flutter_controller_->engine()->messenger(), "gan/windows",
+      &flutter::StandardMethodCodec::GetInstance());
+  desktop.SetMethodCallHandler([this](const auto& call, auto result) {
+    if (call.method_name() == "proxy") {
+      WINHTTP_CURRENT_USER_IE_PROXY_CONFIG config{};
+      std::string proxy;
+      if (WinHttpGetIEProxyConfigForCurrentUser(&config)) {
+        if (config.lpszProxy) proxy = Utf8FromUtf16(config.lpszProxy);
+        GlobalFree(config.lpszProxy);
+        GlobalFree(config.lpszProxyBypass);
+        GlobalFree(config.lpszAutoConfigUrl);
+      }
+      result->Success(flutter::EncodableValue(proxy));
+      return;
+    }
+    if (call.method_name() != "fullscreen") {
+      result->NotImplemented();
+      return;
+    }
+    HWND hwnd = GetHandle();
+    const bool enable = std::get<bool>(*call.arguments());
+    if (enable && !fullscreen_) {
+      placement_.length = sizeof(placement_);
+      GetWindowPlacement(hwnd, &placement_);
+      style_ = GetWindowLongPtr(hwnd, GWL_STYLE);
+      MONITORINFO monitor{};
+      monitor.cbSize = sizeof(monitor);
+      GetMonitorInfo(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &monitor);
+      const RECT& area = monitor.rcMonitor;
+      SetWindowLongPtr(hwnd, GWL_STYLE, style_ & ~WS_OVERLAPPEDWINDOW);
+      SetWindowPos(hwnd, HWND_TOP, area.left, area.top, area.right - area.left,
+                   area.bottom - area.top, SWP_FRAMECHANGED);
+    } else if (!enable && fullscreen_) {
+      SetWindowLongPtr(hwnd, GWL_STYLE, style_);
+      SetWindowPlacement(hwnd, &placement_);
+      SetWindowPos(hwnd, nullptr, 0, 0, 0, 0,
+                   SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED);
+    }
+    fullscreen_ = enable;
+    result->Success();
+  });
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {

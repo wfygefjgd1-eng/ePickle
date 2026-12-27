@@ -1,0 +1,36 @@
+name: Publish verified Windows package
+on:
+  push:
+    branches: [package/desktop-2.8.87]
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN: 52048072093
+      SOURCE: edcde5c1d97bed505aa0cb40cf5ee2b664e8be24
+      TAG: v2.8.87
+    steps:
+      - name: Verify Windows source and mobile release
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/actions/runs/$RUN" | jq -e --arg sha "$SOURCE" '.head_sha == $sha and .conclusion == "success" and .head_repository.full_name == env.GH_REPO'
+          gh release view "$TAG" --json isDraft,assets | jq -e '(.isDraft == false) and ([.assets[].name | select(endswith(".ipa") or endswith(".apk"))] | length == 2)'
+      - uses: actions/download-artifact@v7
+        with:
+          name: windows-exe
+          run-id: 52048072093
+          github-token: ${{ github.token }}
+      - name: Check and attach EXE
+        run: |
+          set -euo pipefail
+          sha256sum --strict --check SHA256-Windows.txt
+          test "$(head -c 2 GaN-Windows-x64.exe)" = MZ
+          gh release upload "$TAG" GaN-Windows-x64.exe SHA256-Windows.txt
+          gh release view "$TAG" --json body --jq .body >notes.md
+          printf '\n## Windows x64\n\n下载 `GaN-Windows-x64.exe`，双击运行。启动时在临时目录自动解压，网页播放使用系统 Edge WebView2。\n\n首页自动展开全部已启用平台，左下角旋转，右侧静音与喜欢对齐。移除快进 45 秒，改进网页交互与视频识别。\n\n[Windows 源码](https://github.com/%s/tree/%s)\n' "$GH_REPO" "$SOURCE" >>notes.md
+          gh release edit "$TAG" --notes-file notes.md

@@ -106,7 +106,7 @@ jobs:
 
   ios:
     if: ${{ github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && contains(fromJSON('["ios","all"]'), github.event.inputs.platforms)) }}
-    runs-on: macos-latest
+    runs-on: macos-15
     timeout-minutes: 25
     steps:
       - name: Verify Apple Silicon

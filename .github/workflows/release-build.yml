@@ -1,4 +1,4 @@
-name: Build & Release APK+IPA
+name: Build & Release APK+IPA+EXE
 
 on:
   workflow_dispatch:
@@ -12,6 +12,7 @@ on:
           - all
           - ios
           - android
+          - windows
   push:
     branches: [master]
     tags:
@@ -58,7 +59,7 @@ jobs:
 
   android:
     needs: quality
-    if: ${{ github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && github.event.inputs.platforms != 'ios') }}
+    if: ${{ github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && contains(fromJSON('["android","all"]'), github.event.inputs.platforms)) }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -105,7 +106,7 @@ jobs:
 
   ios:
     needs: quality
-    if: ${{ github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && github.event.inputs.platforms != 'android') }}
+    if: ${{ github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && contains(fromJSON('["ios","all"]'), github.event.inputs.platforms)) }}
     # macos-14（ARM64）已于 2026-11-02 下线。2026-11 中旬起 GitHub 的
     # macOS 15/26 ARM64 托管机频繁「分配到机器但永不上线」，排队 15 分钟
     # 后任务被自动取消（actions/runner-images#15291）。Intel 镜像不受该
@@ -266,8 +267,40 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+  windows:
+    runs-on: windows-2022
+    if: ${{ github.ref_type == 'tag' || github.event.inputs.platforms == 'all' || github.event.inputs.platforms == 'windows' }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.47.1
+          cache: true
+      - working-directory: mobile
+        run: |
+          flutter build windows --release
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $dir = "build/windows/x64/runner/Release"
+          $crt = Get-ChildItem "C:/Program Files/Microsoft Visual Studio/2022/Enterprise/VC/Redist/MSVC/*/x64/Microsoft.VC14*.CRT" -Directory | Sort-Object FullName -Descending | Select-Object -First 1
+          if (!$crt) { throw "Missing VC runtime" }
+          Copy-Item "$crt/*.dll" $dir
+          if (!(Test-Path "$dir/GaN.exe")) { throw "Missing player" }
+          if (!(Test-Path "C:/Program Files (x86)/NSIS/makensis.exe")) { choco install nsis -y }
+          & "C:/Program Files (x86)/NSIS/makensis.exe" windows/portable.nsi
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cd windows
+          $file = "GaN-Windows-x64.exe"
+          "$((Get-FileHash $file).Hash)  $file" | Set-Content SHA256-Windows.txt -Encoding ascii
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows-exe
+          path: |
+            mobile/windows/GaN-Windows-x64.exe
+            mobile/windows/SHA256-Windows.txt
+
   publish:
-    needs: [quality, android, ios]
+    needs: [quality, android, ios, windows]
     if: ${{ github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && github.event.inputs.platforms == 'all') }}
     runs-on: ubuntu-latest
     steps:
@@ -307,6 +340,7 @@ jobs:
 
           | 平台 | 文件 | 说明 |
           |------|------|------|
+          | **Windows** | `GaN-Windows-x64.exe` | x64，双击运行，启动时自动解压到临时目录 |
           | **Android** | \`${MOBILE_NAME}-v${VER}-Android.apk\` | ARM64，调试证书签名，证书不同时无法覆盖安装 |
           | **iOS** | \`${MOBILE_NAME}-v${VER}-iOS.ipa\` | **未签名**，需 Sideloadly / 全能签 / TrollStore 等自签 |
 
@@ -323,7 +357,8 @@ jobs:
           EOF
           )
 
-          ARGS=("$APK" "$IPA" "$SHA_A" "$SHA_I")
+          (cd artifacts/windows-exe && sha256sum --strict --check SHA256-Windows.txt)
+          ARGS=(artifacts/windows-exe/* "$APK" "$IPA" "$SHA_A" "$SHA_I")
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$TAG" "${ARGS[@]}" --repo "$GITHUB_REPOSITORY" --clobber
             gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" \

@@ -1,3 +1,4 @@
+import 'package:video_player_media_kit/video_player_media_kit.dart';
 import 'dart:async' show Timer;
 import 'dart:io' show Platform;
 
@@ -15,6 +16,7 @@ import 'utils/http_client.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  VideoPlayerMediaKit.ensureInitialized(windows: true);
 
   // Smoother scrolling on high-refresh displays (paired with native mode pick).
   if (Platform.isAndroid) {

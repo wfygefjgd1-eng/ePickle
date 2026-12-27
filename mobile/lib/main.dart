@@ -9,6 +9,7 @@ import 'app_player.dart';
 import 'services/app_settings.dart';
 import 'services/cache_manager.dart';
 import 'services/layout_settings.dart';
+import 'services/launch_reset.dart';
 import 'services/mirror_ranker.dart';
 import 'services/source_catalog.dart';
 import 'services/watch_history.dart';
@@ -21,6 +22,30 @@ Future<void> main() async {
   if (Platform.isAndroid) {
     // ignore: unawaited_futures
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+  }
+
+  var reset = false;
+  if (Platform.isAndroid || Platform.isIOS) {
+    try {
+      reset = await LaunchReset.prepare();
+    } catch (_) {
+      runApp(
+        MaterialApp(
+          home: Scaffold(
+            body: Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Text('重置未完成，请检查存储空间后重试'),
+                  FilledButton(onPressed: main, child: const Text('重新尝试')),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+      return;
+    }
   }
 
   final settings = AppSettings();
@@ -49,7 +74,7 @@ Future<void> main() async {
   // on the first frame (a callback added after runApp races the warm-up frame).
   WidgetsBinding.instance.addPostFrameCallback((_) {
     // ignore: unawaited_futures
-    CacheManager.clearOnLaunch();
+    if (!reset) CacheManager.clearOnLaunch();
     // Probe every site's mirrors in the background so the first real request
     // of each card already knows the fastest domain (30-min TTL, failures
     // refresh immediately). Covers all ready catalog sites + user customs.

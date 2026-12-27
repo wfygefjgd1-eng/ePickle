@@ -10,6 +10,7 @@ import '../services/mirror_ranker.dart';
 import '../services/source_catalog.dart';
 import '../utils/playback_helpers.dart';
 import 'site_logo.dart';
+import 'launch_reset_card.dart';
 
 class HomePlatforms extends StatelessWidget {
   const HomePlatforms({
@@ -295,6 +296,9 @@ class HomePlatforms extends StatelessWidget {
         if (appearance.liveFirst) ...live,
         ...vod,
         if (!appearance.liveFirst) ...live,
+        if (defaultTargetPlatform == TargetPlatform.iOS ||
+            defaultTargetPlatform == TargetPlatform.android)
+          const LaunchResetCard(),
       ],
     );
   }

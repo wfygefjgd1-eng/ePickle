@@ -181,6 +181,38 @@ class MainActivity : FlutterActivity() {
 
         MethodChannel(messenger, channelPrivacy).setMethodCallHandler { call, result ->
             when (call.method) {
+                "resetOnLaunch" -> {
+                    // Never call clearApplicationUserData here: it kills this process.
+                    val safe = ReplyOnce(result)
+                    executor.execute {
+                        try {
+                            // History and likes live in Flutter's support directory.
+                            val roots = listOf(filesDir, cacheDir, File(applicationInfo.dataDir, "app_flutter"))
+                            for (root in roots) {
+                                root.listFiles()?.forEach {
+                                    if (it.exists() && !it.deleteRecursively() && it.exists()) {
+                                        throw java.io.IOException("Cannot clear local data")
+                                    }
+                                }
+                            }
+                            databaseList().forEach { deleteDatabase(it) }
+                            mainHandler.post {
+                                try {
+                                    android.webkit.WebStorage.getInstance().deleteAllData()
+                                    val cookies = CookieManager.getInstance()
+                                    cookies.removeAllCookies {
+                                        cookies.flush()
+                                        safe.success(null)
+                                    }
+                                } catch (_: Exception) {
+                                    safe.error("reset_failed", "网页数据清理失败", null)
+                                }
+                            }
+                        } catch (_: Exception) {
+                            mainHandler.post { safe.error("reset_failed", "本地数据清理失败", null) }
+                        }
+                    }
+                }
                 "nuclearWipe" -> {
                     // The OS stops this app and clears its own sandbox. Keep
                     // the manual fallback for devices that reject the request.

@@ -81,6 +81,8 @@ import WebKit
     privacyChannel = channel
     channel.setMethodCallHandler { call, result in
       switch call.method {
+      case "resetOnLaunch":
+        PrivacyNativeWipe.resetOnLaunch { result(nil) }
       case "nuclearWipe":
         self.cancelBrowserRequests()
         StripchatLivePlatformView.activeView.value?.stopForWipe()
@@ -1285,6 +1287,26 @@ enum PrivacyNativeWipe {
       ofTypes: types,
       modifiedSince: Date(timeIntervalSince1970: 0)
     ) {}
+  }
+
+  static func resetOnLaunch(completion: @escaping () -> Void) {
+    WKWebsiteDataStore.default().removeData(
+      ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(),
+      modifiedSince: .distantPast
+    ) {
+      DispatchQueue.global(qos: .userInitiated).async {
+        HTTPCookieStorage.shared.cookies?.forEach { HTTPCookieStorage.shared.deleteCookie($0) }
+        URLCache.shared.removeAllCachedResponses()
+        let fm = FileManager.default
+        for directory in [FileManager.SearchPathDirectory.applicationSupportDirectory, .cachesDirectory, .documentDirectory] {
+          if let url = fm.urls(for: directory, in: .userDomainMask).first {
+            wipeDirectoryContents(url, fileManager: fm)
+          }
+        }
+        wipeDirectoryContents(fm.temporaryDirectory, fileManager: fm)
+        DispatchQueue.main.async { completion() }
+      }
+    }
   }
 
   static func run(completion: @escaping () -> Void) {

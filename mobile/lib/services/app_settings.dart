@@ -163,7 +163,7 @@ class AppSettings extends ChangeNotifier {
       _showSiteBackButton = p.getBool(_kShowSiteBackButton) ?? !iosDefault;
       _showSearchBackButton = p.getBool(_kShowSearchBackButton) ?? !iosDefault;
       _showFullscreenButton = p.getBool(_kShowFullscreenButton) ?? !iosDefault;
-      _showMuteButton = p.getBool(_kShowMuteButton) ?? !iosDefault;
+      _showMuteButton = p.getBool(_kShowMuteButton) ?? true;
       _autoRotate = p.getBool(_kAutoRotate) ?? true;
       _autoLowerOnStall = p.getBool(_kAutoLowerOnStall) ?? true;
       _manualMirrorEnabled = p.getBool(_kManualMirror) ?? false;

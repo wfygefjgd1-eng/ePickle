@@ -1,4 +1,4 @@
-name: Build & Release APK+IPA+EXE
+name: 编译并发布 · GaN
 
 on:
   workflow_dispatch:
@@ -278,7 +278,7 @@ jobs:
 
   windows:
     runs-on: windows-2022
-    if: ${{ github.ref_type == 'tag' || github.event.inputs.platforms == 'all' || github.event.inputs.platforms == 'windows' }}
+    if: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.platforms == 'windows' }}
     steps:
       - uses: actions/checkout@v7
       - uses: subosito/flutter-action@v2
@@ -323,10 +323,10 @@ jobs:
             mobile/windows/SHA256-Windows.txt
 
   publish:
-    needs: [quality, android, ios, windows]
+    needs: [quality, android, ios]
     if: >-
       ${{ !cancelled() && needs.quality.result == 'success' &&
-      needs.android.result == 'success' && needs.windows.result == 'success' &&
+      needs.android.result == 'success' &&
       needs.ios.result == 'success' &&
       (github.ref_type == 'tag' || github.event.inputs.platforms == 'all') }}
     runs-on: ubuntu-latest
@@ -367,13 +367,12 @@ jobs:
 
           | 平台 | 文件 | 说明 |
           |------|------|------|
-          | **Windows** | \`GaN-Windows-x64.exe\` | x64，双击运行，自动解压，网页播放使用系统 WebView2 |
           | **Android** | \`${MOBILE_NAME}-v${VER}-Android.apk\` | ARM64，调试证书签名，证书不同时无法覆盖安装 |
           | **iOS** | \`${MOBILE_NAME}-v${VER}-iOS.ipa\` | **未签名**，需 Sideloadly / 全能签 / TrollStore 等自签 |
 
           ## 更新说明 (v${VER})
 
-          请参阅仓库 CHANGELOG.md 获取本次更新内容。
+          移动端静音按钮默认显示，位于喜欢上方，大小与原快进按钮一致。移除快进 45 秒。
 
           ## 使用
           - 需系统 VPN 访问源站
@@ -384,8 +383,7 @@ jobs:
           EOF
           )
 
-          (cd artifacts/windows-exe && sha256sum --strict --check SHA256-Windows.txt)
-          ARGS=(artifacts/windows-exe/* "$APK" "$IPA" "$SHA_A" "$SHA_I")
+          ARGS=("$APK" "$IPA" "$SHA_A" "$SHA_I")
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$TAG" "${ARGS[@]}" --repo "$GITHUB_REPOSITORY" --clobber
             gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" \

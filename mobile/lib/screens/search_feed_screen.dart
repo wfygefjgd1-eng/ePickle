@@ -2528,6 +2528,12 @@ class _SearchFeedScreenState extends State<SearchFeedScreen>
                     siteId: _siteId,
                     immersive: immersive,
                   ),
+                if (mobilePlayer && showMuteButton)
+                  MobileMuteButton(
+                    immersive: immersive,
+                    muted: _muted,
+                    onPressed: _toggleMute,
+                  ),
                 if (immersive) ...[
                   // 横屏：点击屏幕显示/隐藏控制栏
                   if (_showExitButton) ...[
@@ -2744,21 +2750,23 @@ class _SearchFeedScreenState extends State<SearchFeedScreen>
                           : const SizedBox.shrink(),
                     ),
                   ),
-                  // 竖屏：音量按钮（半透明，无背景）
-                  Positioned(
-                    right: 10,
-                    bottom: 80,
-                    child: SafeArea(
-                      child: showMuteButton
-                          ? _MinimalButton(
-                              storageKey: 'search_mute_button_normal',
-                              defaultOffset: const Offset(10, 80),
-                              icon: _muted ? Icons.volume_off : Icons.volume_up,
-                              onTap: _toggleMute,
-                            )
-                          : const SizedBox.shrink(),
+                  if (!mobilePlayer)
+                    Positioned(
+                      right: 10,
+                      bottom: 80,
+                      child: SafeArea(
+                        child: showMuteButton
+                            ? _MinimalButton(
+                                storageKey: 'search_mute_button_normal',
+                                defaultOffset: const Offset(10, 80),
+                                icon: _muted
+                                    ? Icons.volume_off
+                                    : Icons.volume_up,
+                                onTap: _toggleMute,
+                              )
+                            : const SizedBox.shrink(),
+                      ),
                     ),
-                  ),
                   if (widget.site?.kind != SiteKind.live)
                     Positioned(
                       left: 0,

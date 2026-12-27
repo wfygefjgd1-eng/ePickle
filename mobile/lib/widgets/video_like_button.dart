@@ -1,13 +1,50 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:provider/provider.dart';
 
 import '../models/video_item.dart';
 import '../services/watch_history.dart';
 
-/// Shared by the directory and search players. A large transparent hit target
-/// sits above the mute button, inside the safe area.
+bool get mobilePlayer =>
+    defaultTargetPlatform == TargetPlatform.iOS ||
+    defaultTargetPlatform == TargetPlatform.android;
+
+double _likeBottom(bool immersive) => immersive ? 82 : 146;
+double _likeRight(bool immersive) => immersive ? 24 : (mobilePlayer ? 21 : 12);
+
+class MobileMuteButton extends StatelessWidget {
+  const MobileMuteButton({
+    super.key,
+    required this.muted,
+    required this.onPressed,
+    required this.immersive,
+  });
+  final bool muted;
+  final bool immersive;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) => Positioned(
+    right: _likeRight(immersive) - 15,
+    bottom: _likeBottom(immersive) + 54 + 6,
+    child: SafeArea(
+      top: false,
+      left: false,
+      child: IconButton(
+        key: const ValueKey('player_mute'),
+        tooltip: muted ? '取消静音' : '静音',
+        padding: EdgeInsets.zero,
+        iconSize: 84,
+        color: Colors.white54,
+        icon: Icon(muted ? Icons.volume_off_rounded : Icons.volume_up_rounded),
+        onPressed: onPressed,
+      ),
+    ),
+  );
+}
+
 class VideoLikeButton extends StatefulWidget {
   const VideoLikeButton({
     super.key,
@@ -42,8 +79,8 @@ class _VideoLikeButtonState extends State<VideoLikeButton> {
     );
     final reducedMotion = MediaQuery.disableAnimationsOf(context);
     return Positioned(
-      right: widget.immersive ? 24 : 12,
-      bottom: widget.immersive ? 82 : 146,
+      right: _likeRight(widget.immersive),
+      bottom: _likeBottom(widget.immersive),
       child: SafeArea(
         top: false,
         left: false,

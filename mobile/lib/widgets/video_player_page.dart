@@ -446,6 +446,12 @@ class _VideoPlayerPageState extends State<VideoPlayerPage> {
             siteId: widget.siteId,
             immersive: widget.immersive,
           ),
+        if (mobilePlayer && showMuteButton)
+          MobileMuteButton(
+            immersive: widget.immersive,
+            muted: widget.muted,
+            onPressed: widget.onMute,
+          ),
         if (widget.immersive) ...[
           // 横屏：点击屏幕显示/隐藏控制栏
           if (_showExitButton) ...[
@@ -604,23 +610,23 @@ class _VideoPlayerPageState extends State<VideoPlayerPage> {
                   : const SizedBox.shrink(),
             ),
           ),
-          // 竖屏：音量按钮（半透明，无背景）
-          Positioned(
-            right: 10,
-            bottom: 80,
-            child: SafeArea(
-              child: showMuteButton
-                  ? _MinimalButton(
-                      storageKey: 'mute_button_normal',
-                      defaultOffset: const Offset(10, 80),
-                      anchorRight: true,
-                      anchorBottom: true,
-                      icon: widget.muted ? Icons.volume_off : Icons.volume_up,
-                      onTap: widget.onMute,
-                    )
-                  : const SizedBox.shrink(),
+          if (!mobilePlayer)
+            Positioned(
+              right: 10,
+              bottom: 80,
+              child: SafeArea(
+                child: showMuteButton
+                    ? _MinimalButton(
+                        storageKey: 'mute_button_normal',
+                        defaultOffset: const Offset(10, 80),
+                        anchorRight: true,
+                        anchorBottom: true,
+                        icon: widget.muted ? Icons.volume_off : Icons.volume_up,
+                        onTap: widget.onMute,
+                      )
+                    : const SizedBox.shrink(),
+              ),
             ),
-          ),
           if (!widget.isLive)
             Positioned(
               left: 0,

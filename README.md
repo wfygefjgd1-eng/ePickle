@@ -14,7 +14,7 @@
 
 从 [Releases](https://github.com/wfygefjgd1-eng/ePickle/releases) 下载 GaN-Windows-x64.exe，双击运行。程序自动解压到临时目录，包含播放器、解码器及 VC 运行库。网页播放使用系统 Microsoft Edge WebView2。设置和历史记录保存在当前用户目录。
 
-鼠标拖动翻页，视频根据实际宽高等比显示，右上角按钮每次顺时针旋转 90°。Windows 开发环境使用 Flutter、Visual Studio 的 C++ 桌面开发工具和 NSIS，执行 `flutter build windows --release`，便携版打包步骤见 GitHub Actions。
+鼠标拖动翻页，视频根据实际宽高等比显示，左下角按钮每次顺时针旋转 90°。Windows 开发环境使用 Flutter、Visual Studio 的 C++ 桌面开发工具和 NSIS，执行 `flutter build windows --release`，便携版打包步骤见 GitHub Actions。
 
 ### GaN
 - 在首页搜索所有启用的点播和直播平台。中文站点保留原词，其他站点按需翻译。站点访问限制和房间状态会影响结果。

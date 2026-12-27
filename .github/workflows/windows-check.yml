@@ -1,7 +1,7 @@
 name: Windows playback and portable EXE
 on:
   push:
-    branches: [desktop-2.8.87]
+    branches: [windows-2.8.87-fixes]
 permissions:
   contents: read
 jobs:

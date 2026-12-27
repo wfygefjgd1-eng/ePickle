@@ -6,11 +6,11 @@ import 'package:epickle/utils/http_headers.dart';
 import 'package:epickle/widgets/windows_web_video.dart';
 import 'package:flutter/material.dart';
 import 'package:video_player/video_player.dart';
-import 'package:video_player_media_kit/video_player_media_kit.dart';
+import 'package:epickle/services/windows_player.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  VideoPlayerMediaKit.ensureInitialized(windows: true);
+  WindowsPlayer.install();
   final report = File('playback-check.txt');
   void log(String text) =>
       report.writeAsStringSync('$text\n', mode: FileMode.append, flush: true);
@@ -82,6 +82,7 @@ Future<void> main() async {
       if ((await player.position ?? Duration.zero) <= Duration.zero) {
         throw StateError('Playback did not advance');
       }
+      log("Decoder: ${await WindowsPlayer.status(target.toString())}");
       log('Native $path playing: 180x320');
       runApp(const SizedBox.shrink());
       await WidgetsBinding.instance.endOfFrame;

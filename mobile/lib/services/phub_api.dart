@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io' show Platform;
 import 'dart:convert';
 import 'dart:math';
 
@@ -582,13 +583,36 @@ class PhubApi {
     final isVertical = '${flash['isVertical']}' == 'true';
 
     final streams = <StreamQuality>[];
-    final defs = flash['mediaDefinitions'];
+    var defs = flash['mediaDefinitions'];
+    if(Platform.isWindows && defs is List){
+      final page=Uri.parse(normalized);
+      final expanded=<dynamic>[];
+      final fetched=<Uri>{};
+      for(final row in defs.whereType<Map>()){
+        final link=Uri.tryParse(row['videoUrl']?.toString()??''); if(link==null)continue; final target=page.resolveUri(link);
+        if(!{'/video/get_media','/media/mp4','/media/hls'}.contains(target.path)){
+          expanded.add(row);
+          continue;
+        }
+        if(target.scheme!='https'||target.origin!=page.origin||target.userInfo.isNotEmpty||fetched.length>=3||!fetched.add(target))continue;
+        try{
+          final response=await _dio.get<String>(target.toString(),cancelToken:_cancelToken,options:Options(followRedirects:false,headers:{'Referer':normalized},responseType:ResponseType.plain)).timeout(const Duration(seconds:4));
+          if(response.statusCode!=200)continue;
+          final body=response.data?.trim()??'';
+          if(body.startsWith('#EXTM3U')){expanded.add(row);continue;}
+          final parsed=jsonDecode(body);
+          if(parsed is List)expanded.addAll(parsed);
+        }catch(_){if(_cancelToken.isCancelled)rethrow;}
+      }
+      defs=expanded;
+    }
     if (defs is List) {
       for (final raw in defs) {
         if (raw is! Map) continue;
         final q = Map<String, dynamic>.from(raw);
         final videoUrl = q['videoUrl']?.toString() ?? '';
         if (videoUrl.isEmpty) continue;
+        if(Platform.isWindows && !RegExp(r'^https?://',caseSensitive:false).hasMatch(videoUrl))continue;
         final low = videoUrl.toLowerCase();
         // Skip trailers / short teasers that only play ~9s
         if (low.contains('trailer') ||
@@ -609,6 +633,10 @@ class PhubApi {
 
         var width = int.tryParse('${q['width'] ?? 0}') ?? 0;
         var height = int.tryParse('${q['height'] ?? 0}') ?? 0;
+        if(Platform.isWindows){
+          final values=RegExp(r'\b(2160|1440|1080|720|540|480|360|240|180|144)p?\b').allMatches('${q['quality']}').map((m)=>int.parse(m[1]!));
+          if(values.isNotEmpty){height=values.reduce(max);width=0;}
+        }
         if (height <= 0) {
           height = _parseQuality(q['quality']) ??
               _parseQualityFromUrl(videoUrl) ??

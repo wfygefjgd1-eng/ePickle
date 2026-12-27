@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -195,7 +196,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   }
 
   Future<void> _prewarmHomeFeeds() async {
-    if (_prewarmStarted || !mounted) return;
+    if (defaultTargetPlatform == TargetPlatform.windows || _prewarmStarted || !mounted) return;
     // Don't spend network if the app was backgrounded within the delay: skip
     // silently and let didChangeAppLifecycleState re-trigger on resume.
     final lifecycle = WidgetsBinding.instance.lifecycleState;

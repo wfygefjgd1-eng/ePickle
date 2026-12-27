@@ -1,3 +1,4 @@
+import '../services/windows_player.dart';
 import 'dart:async';
 
 import 'package:cached_network_image/cached_network_image.dart';
@@ -672,6 +673,7 @@ class _SearchFeedScreenState extends State<SearchFeedScreen>
   }
 
   void _restartPreloading() {
+    if (defaultTargetPlatform == TargetPlatform.windows) return;
     if (!_canRun || _items.isEmpty) return;
     if (_preloadWaveSeq == _seq && _preloadWaveIndex == _index) {
       return;
@@ -1318,7 +1320,7 @@ class _SearchFeedScreenState extends State<SearchFeedScreen>
     }
     // 防级联（与 video_feed_screen 同款）：上一条刚掉进 WebView 兜底时，
     // 给本条更大的原生重试预算（22s/3 候选），打破"条条跳网页"级联。
-    final nativeRetryBoost = _webviewFallbackStreak >= 1;
+    final nativeRetryBoost = defaultTargetPlatform == TargetPlatform.windows || _webviewFallbackStreak >= 1;
     final playerDeadline = DateTime.now().add(
       nativeRetryBoost
           ? const Duration(seconds: 22)
@@ -1575,7 +1577,7 @@ class _SearchFeedScreenState extends State<SearchFeedScreen>
     VideoItem item,
     VideoDetail detail,
   ) async {
-    if (detail.streams.isNotEmpty) return detail;
+    if (defaultTargetPlatform == TargetPlatform.windows || detail.streams.isNotEmpty) return detail;
     if (detail.browserPlaybackUrl?.isNotEmpty != true) return detail;
     if (!_browserOnlyRetried.add(item.viewkey)) return detail;
     try {
@@ -1601,6 +1603,7 @@ class _SearchFeedScreenState extends State<SearchFeedScreen>
 
   /// Fire-and-forget prefetch; shares its request via [_detailFor].
   Future<void> _prefetchDetail(int index) async {
+    if (defaultTargetPlatform == TargetPlatform.windows) return;
     if (!_canRun || index < 0 || index >= _items.length) return;
     if (_detailCache.containsKey(index)) return;
     try {
@@ -1815,7 +1818,7 @@ class _SearchFeedScreenState extends State<SearchFeedScreen>
     _smoothedSpeedKbps = 0;
     _speedSamples = 0;
     _speedLabel.value = '';
-    _progressTimer = Timer.periodic(const Duration(milliseconds: 200), (_) {
+    _progressTimer = Timer.periodic(const Duration(milliseconds: 200), (timer) {
       if (!_canRun ||
           !identical(ctrl, _controller) ||
           !ctrl.value.isInitialized) {
@@ -1825,6 +1828,11 @@ class _SearchFeedScreenState extends State<SearchFeedScreen>
       }
       // Skip update while seeking, but keep timer alive
       if (_seeking) return;
+      if (defaultTargetPlatform == TargetPlatform.windows && timer.tick % 5 == 1) {
+        unawaited(WindowsPlayer.status(ctrl.dataSource).then((label) {
+          if (mounted && timer.isActive && identical(ctrl, _controller)) _speedLabel.value = label;
+        }));
+      }
 
       final fallback = (_index >= 0 && _detailCache.containsKey(_index))
           ? (_detailCache[_index]?.durationSec ?? 0)
@@ -1890,7 +1898,7 @@ class _SearchFeedScreenState extends State<SearchFeedScreen>
             0.0,
             double.infinity,
           );
-          if (dMs > 0 && downloaded > 0) {
+          if (defaultTargetPlatform != TargetPlatform.windows && dMs > 0 && downloaded > 0) {
             // 与 video_feed_screen 同款：基准按当前流高度取（硬编码 1500
             // 会把 1080p 的正常吞吐标成 3 倍速、把 240p 的慢速标成正常）。
             final baseSpeed = PlaybackHelpers.estimateBaseSpeed(
@@ -2369,7 +2377,12 @@ class _SearchFeedScreenState extends State<SearchFeedScreen>
                             child: StripchatLiveView(
                               roomUrl: _browserPageUrl!,
                               muted: _muted,
-                              stripchatMode: false,
+                              stripchatMode: false, retrySource:(){
+ if(_index<0 || _index>=_items.length)return;
+ _detailCache.remove(_index);
+ _browserOnlyRetried.remove(_items[_index].viewkey);
+ _playIndex(_index);
+ },
                               onPlaying: _recordPlaying,
                             ),
                           ),
@@ -2425,7 +2438,12 @@ class _SearchFeedScreenState extends State<SearchFeedScreen>
                             child: StripchatLiveView(
                               roomUrl: _browserPageUrl!,
                               muted: _muted,
-                              stripchatMode: false,
+                              stripchatMode: false, retrySource:(){
+ if(_index<0 || _index>=_items.length)return;
+ _detailCache.remove(_index);
+ _browserOnlyRetried.remove(_items[_index].viewkey);
+ _playIndex(_index);
+ },
                               onPlaying: _recordPlaying,
                             ),
                           ),

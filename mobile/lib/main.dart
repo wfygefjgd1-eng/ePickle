@@ -1,4 +1,4 @@
-import 'package:video_player_media_kit/video_player_media_kit.dart';
+import 'package:epickle/services/windows_player.dart';
 import 'dart:async' show Timer;
 import 'dart:io' show Platform;
 
@@ -39,7 +39,7 @@ Future<void> main() async {
     // libmpv opens playlists and segments outside Dio. Propagate the user's
     // active local HTTP proxy before loading the native playback library.
     await AppHttpClient.configureWindowsMediaProxy();
-    VideoPlayerMediaKit.ensureInitialized(windows: true);
+    WindowsPlayer.install();
   }
 
   // Wipe transient caches on every cold start so disk usage never grows
@@ -49,6 +49,7 @@ Future<void> main() async {
   // on the first frame (a callback added after runApp races the warm-up frame).
   WidgetsBinding.instance.addPostFrameCallback((_) {
     // ignore: unawaited_futures
+    if (Platform.isWindows) return;
     CacheManager.clearOnLaunch();
     // Probe every site's mirrors in the background so the first real request
     // of each card already knows the fastest domain (30-min TTL, failures

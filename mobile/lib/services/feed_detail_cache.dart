@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import '../models/video_item.dart';
 
 /// Cross-screen cache for video details prefetched before their feed opens.
@@ -24,6 +25,7 @@ class FeedDetailCache {
   static VideoDetail? take(String url) => _map.remove(url);
 
   static void put(String url, VideoDetail detail) {
+    if (defaultTargetPlatform == TargetPlatform.windows) return;
     if (url.isEmpty) return;
     // Re-insert to refresh recency before trimming.
     _map.remove(url);

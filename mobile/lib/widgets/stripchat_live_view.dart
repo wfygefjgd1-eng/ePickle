@@ -21,6 +21,7 @@ class StripchatLiveView extends StatefulWidget {
     required this.roomUrl,
     required this.muted,
     this.stripchatMode = true,
+    this.retrySource,
     this.coverUrl,
     this.onPlaying,
     this.onFailure,
@@ -29,6 +30,7 @@ class StripchatLiveView extends StatefulWidget {
   final String roomUrl;
   final bool muted;
   final bool stripchatMode;
+  final VoidCallback? retrySource;
   final String? coverUrl;
   final VoidCallback? onPlaying;
   final ValueChanged<String>? onFailure;
@@ -81,7 +83,7 @@ class StripchatLiveView extends StatefulWidget {
   static Future<void> kickPlayback() async {
     if (Platform.isWindows) {
       for (final view in _views.values.toList()) {
-        await view.webKey.currentState?.syncVideo(pause: false);
+        await view.webKey.currentState?.syncVideo();
       }
       return;
     }
@@ -133,7 +135,9 @@ class _StripchatLiveViewState extends State<StripchatLiveView> {
   bool _playing = false;
   bool _failed = false;
 
+  bool openPage = false;
   void _register() {
+    openPage = false;
     webKey = GlobalKey<WindowsWebVideoState>();
     _id = ++StripchatLiveView._nextId;
     _playing = false;
@@ -183,6 +187,29 @@ class _StripchatLiveViewState extends State<StripchatLiveView> {
   @override
   Widget build(BuildContext context) {
     if (Platform.isWindows) {
+      if (!widget.stripchatMode && !openPage) {
+        return Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text(
+                '未能获取可直接播放的视频源',
+                style: TextStyle(color: Colors.white),
+              ),
+              const SizedBox(height: 12),
+              if (widget.retrySource != null)
+                FilledButton(
+                  onPressed: widget.retrySource,
+                  child: const Text('重试解析'),
+                ),
+              TextButton(
+                onPressed: () => setState(() => openPage = true),
+                child: const Text('在应用内打开原网页'),
+              ),
+            ],
+          ),
+        );
+      }
       return WindowsWebVideo(
         key: webKey,
         url: widget.roomUrl,

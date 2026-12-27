@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import '../models/video_item.dart';
 
 /// In-memory list cache per feed tab (player still disposed on leave).
@@ -14,6 +15,7 @@ class FeedListCache {
   static FeedListSnapshot? take(String kind) => _map[kind];
 
   static void put(String kind, FeedListSnapshot snap) {
+    if (defaultTargetPlatform == TargetPlatform.windows) return;
     if (snap.items.isEmpty) return;
     _map[kind] = snap.capped(maxItems);
   }

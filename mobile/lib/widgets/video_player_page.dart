@@ -33,7 +33,7 @@ class VideoPlayerPage extends StatefulWidget {
     this.siteId,
     this.onBrowserPlaying,
     this.onLiveFailure,
-    this.browserLiveUrl,
+    this.browserLiveUrl,this.retrySource,
     this.browserIsStripchat = false,
     this.isLive = false,
     required this.livePaused,
@@ -63,7 +63,7 @@ class VideoPlayerPage extends StatefulWidget {
   final String? siteId;
   final VoidCallback? onBrowserPlaying;
   final ValueChanged<String>? onLiveFailure;
-  final String? browserLiveUrl;
+  final String? browserLiveUrl; final VoidCallback? retrySource;
   final bool browserIsStripchat;
   final bool isLive;
   final bool livePaused;
@@ -262,7 +262,7 @@ class _VideoPlayerPageState extends State<VideoPlayerPage> {
             IgnorePointer(
               ignoring: defaultTargetPlatform != TargetPlatform.windows,
               child: StripchatLiveView(
-                roomUrl: browserLiveUrl,
+                roomUrl: browserLiveUrl, retrySource:widget.retrySource,
                 muted: widget.muted,
                 stripchatMode: widget.browserIsStripchat,
                 coverUrl: widget.items

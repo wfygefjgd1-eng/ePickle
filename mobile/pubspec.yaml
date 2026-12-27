@@ -22,7 +22,9 @@ dependencies:
   package_info_plus: ^10.1.0
   # 浪妹/要发发站 API 响应为 AES-256-CBC 加密，纯 Dart 解密用（无原生依赖）。
   pointycastle: ^3.9.1
-  video_player_media_kit: ^2.0.0
+  media_kit: ^1.2.6
+  media_kit_video: ^2.0.1
+  video_player_platform_interface: ^6.9.0
   media_kit_libs_windows_video: ^1.0.11
   webview_windows: ^0.4.0
 
@@ -30,7 +32,6 @@ dev_dependencies:
   flutter_test:
     sdk: flutter
   flutter_lints: ^5.0.0
-  video_player_platform_interface: ^6.9.0
 
 flutter:
   uses-material-design: true

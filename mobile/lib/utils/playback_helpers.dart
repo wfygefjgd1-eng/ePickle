@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'dart:async';
 
 import 'package:dio/dio.dart';
@@ -68,7 +69,7 @@ class PlaybackSolo {
 class PlaybackHelpers {
   /// Decoder budget shared by every vertical-feed implementation.
   /// Active player + 2 lookahead slots on mobile (was 3).
-  static const preloadSlotCount = 2;
+  static int get preloadSlotCount => defaultTargetPlatform == TargetPlatform.windows ? 0 : 2;
 
   /// Rough bandwidth baseline (Kbps) for the given stream height — the
   /// reference both feed screens use when normalizing the sampled download
@@ -232,6 +233,23 @@ class PlaybackHelpers {
     int qualityCap,
   ) {
     if (detail.streams.isEmpty) return const [];
+    if (defaultTargetPlatform == TargetPlatform.windows) {
+      final unique = <String, StreamQuality>{};
+      for (final stream in detail.streams) {
+        if (stream.url.isEmpty) continue;
+        final old = unique[stream.url];
+        if (old == null || stream.height > old.height) unique[stream.url] = stream;
+      }
+      final streams = unique.values.toList();
+      final capped = streams.where((s) => s.height > 0 && s.height <= qualityCap).toList();
+      final ranked = qualityCap > 0 && capped.isNotEmpty ? capped : streams;
+      ranked.sort((a,b) {
+        final height = qualityCap > 0 && capped.isEmpty ? a.height.compareTo(b.height) : b.height.compareTo(a.height);
+        if (height != 0) return height;
+        return (_isHls(a) ? 1 : 0).compareTo(_isHls(b) ? 1 : 0);
+      });
+      return ranked;
+    }
     var primary = detail.streamForCap(qualityCap);
     final rest = [...detail.streams]
       ..sort((a, b) => b.pixels.compareTo(a.pixels));

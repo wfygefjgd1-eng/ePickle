@@ -130,7 +130,7 @@ class AppSettings extends ChangeNotifier {
 
   /// 激进预加载（默认开）：详情页已全量预热的基础上，追加排最前 2 个
   /// 站点卡片首条视频的解码器预缓冲，点开卡片近乎秒播。耗流量耗电。
-  bool get aggressivePrewarm => _aggressivePrewarm;
+  bool get aggressivePrewarm => defaultTargetPlatform != TargetPlatform.windows && _aggressivePrewarm;
 
   int get skipIntroMinSec => _skipIntroMinSec;
 
@@ -165,7 +165,7 @@ class AppSettings extends ChangeNotifier {
       _showFullscreenButton = p.getBool(_kShowFullscreenButton) ?? !iosDefault;
       _showMuteButton = p.getBool(_kShowMuteButton) ?? true;
       _autoRotate = p.getBool(_kAutoRotate) ?? true;
-      _autoLowerOnStall = p.getBool(_kAutoLowerOnStall) ?? true;
+      _autoLowerOnStall = p.getBool(_kAutoLowerOnStall) ?? (defaultTargetPlatform != TargetPlatform.windows);
       _manualMirrorEnabled = p.getBool(_kManualMirror) ?? false;
       _aggressivePrewarm = p.getBool(_kAggressivePrewarm) ?? true;
       _skipIntroMinSec = (p.getInt(_kSkipIntroMinSec) ?? 45).clamp(5, 7200);

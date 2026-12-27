@@ -1,3 +1,4 @@
+import '../services/windows_player.dart';
 import 'dart:async';
 import 'dart:math';
 
@@ -786,6 +787,7 @@ class VideoFeedScreenState extends State<VideoFeedScreen>
   }
 
   void _restartPreloading() {
+    if (defaultTargetPlatform == TargetPlatform.windows) return;
     if (!_canRun || _items.isEmpty) return;
     if (_preloadCycle == _loadSeq && _preloadWaveIndex == _currentIndex) {
       return;
@@ -1278,7 +1280,7 @@ class VideoFeedScreenState extends State<VideoFeedScreen>
     VideoItem item,
     VideoDetail detail,
   ) async {
-    if (detail.streams.isNotEmpty) return detail;
+    if (defaultTargetPlatform == TargetPlatform.windows || detail.streams.isNotEmpty) return detail;
     if (detail.browserPlaybackUrl?.isNotEmpty != true) return detail;
     if (widget.site?.kind == SiteKind.live) return detail;
     if (!_browserOnlyRetried.add(item.url)) return detail;
@@ -1306,6 +1308,7 @@ class VideoFeedScreenState extends State<VideoFeedScreen>
   /// from initState). Shares its network request with every other caller via
   /// [_detailFor], so prefetch + immediate play costs exactly one fetch.
   Future<void> _prefetchDetail(int index) async {
+    if (defaultTargetPlatform == TargetPlatform.windows) return;
     // Allow prefetch before startPlaying() flips _active: the whole point is
     // warming the detail cache while the first frame is still building. Only
     // a detached widget or a backgrounded app cancels it.
@@ -1799,7 +1802,7 @@ class VideoFeedScreenState extends State<VideoFeedScreen>
     // 下一条若用同样的 14s/2 候选预算大概率也超时 → 连续跳网页（用户感知
     // 为"播着播着全变网页，退出重进才恢复"）。此时把原生重试预算放大
     // （22s / 3 候选），只在更大预算下仍失败才降级 WebView。
-    final nativeRetryBoost = _webviewFallbackStreak >= 1;
+    final nativeRetryBoost = defaultTargetPlatform == TargetPlatform.windows || _webviewFallbackStreak >= 1;
     final playerDeadline = DateTime.now().add(
       nativeRetryBoost
           ? const Duration(seconds: 22)
@@ -2219,7 +2222,7 @@ class VideoFeedScreenState extends State<VideoFeedScreen>
     _smoothedSpeedKbps = 0;
     _speedSamples = 0;
     // 200ms feels smoother than 400ms; skip UI while user is dragging.
-    _progressTimer = Timer.periodic(const Duration(milliseconds: 200), (_) {
+    _progressTimer = Timer.periodic(const Duration(milliseconds: 200), (timer) {
       if (!_canRun ||
           !identical(ctrl, _controller) ||
           !ctrl.value.isInitialized) {
@@ -2229,6 +2232,11 @@ class VideoFeedScreenState extends State<VideoFeedScreen>
       }
       // Skip update while seeking, but keep timer alive
       if (_seeking) return;
+      if (defaultTargetPlatform == TargetPlatform.windows && timer.tick % 5 == 1) {
+        unawaited(WindowsPlayer.status(ctrl.dataSource).then((label) {
+          if (mounted && timer.isActive && identical(ctrl, _controller)) _speedLabel.value = label;
+        }));
+      }
 
       final dur = PlaybackHelpers.effectiveDuration(
         ctrl,
@@ -2282,7 +2290,7 @@ class VideoFeedScreenState extends State<VideoFeedScreen>
           final dBuf = bufMs - _lastBufferedMs;
           final dPlayed = posMs - _lastPosMs;
           final downloaded = (dBuf + dPlayed).clamp(0.0, double.infinity);
-          if (dMs > 0 && downloaded > 0) {
+          if (defaultTargetPlatform != TargetPlatform.windows && dMs > 0 && downloaded > 0) {
             final ratio = (downloaded / dMs).clamp(0.0, 3.0);
             final sample = (_baseSpeed * ratio).clamp(0, 12000).toDouble();
             // Warm up and use a slower rise so one buffer burst cannot jump the label.
@@ -2771,7 +2779,12 @@ class VideoFeedScreenState extends State<VideoFeedScreen>
                   _recordWatch(_items[_currentIndex]);
                 }
               },
-              browserLiveUrl: _browserLiveUrl,
+              browserLiveUrl: _browserLiveUrl, retrySource:(){
+ if(_currentIndex<0 || _currentIndex>=_items.length)return;
+ _detailCache.remove(_currentIndex);
+ _browserOnlyRetried.remove(_items[_currentIndex].url);
+ _playIndex(_currentIndex);
+ },
               browserIsStripchat:
                   widget.site?.isStripchat == true || _browserIsStripchat,
               isLive: widget.site?.kind == SiteKind.live,

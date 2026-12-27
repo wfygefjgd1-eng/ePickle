@@ -350,7 +350,7 @@ Widget _playbackControls(
         children: [
           for (final h in options)
             ListTile(
-              title: Text(h == 0 ? '自动（优先 720p 及以下）' : '${h}p'),
+              title: Text(h == 0 ? (defaultTargetPlatform == TargetPlatform.windows ? '自动（优先最高画质）' : '自动（优先 720p 及以下）') : '${h}p'),
               trailing: settings.qualityCap == h
                   ? Icon(Icons.check_rounded, color: colors.primary)
                   : null,
@@ -373,7 +373,7 @@ Widget _playbackControls(
         value: settings.autoLowerOnStall,
         onChanged: settings.setAutoLowerOnStall,
       ),
-      _Toggle(
+      if (defaultTargetPlatform != TargetPlatform.windows) _Toggle(
         label: '激进预加载（实验）',
         subtitle: '提前缓冲靠前平台的视频，加快打开速度，也会增加流量和耗电。',
         value: settings.aggressivePrewarm,

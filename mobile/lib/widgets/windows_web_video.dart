@@ -47,10 +47,9 @@ class WindowsWebVideoState extends State<WindowsWebVideo> {
       if (!mounted) return;
       setState(() {});
       // Keep the page interactive while waiting for a user action or a delayed player.
-      poll = Timer.periodic(
-        const Duration(milliseconds: 500),
-        (_) => syncVideo(),
-      );
+      poll = Timer.periodic(const Duration(milliseconds: 500), (timer) {
+        if (!playing || timer.tick % 4 == 0) syncVideo();
+      });
     } catch (_) {
       _fail('网页播放需要 Microsoft Edge WebView2');
     }
@@ -119,7 +118,8 @@ String videoProbe({required bool muted, required bool paused}) =>
   }
   collect(document, 0);
   if (!videos.length) return false;
-  videos.sort((a,b) => b.area - a.area);
+  const rank = v => v.srcObject ? 3 : (!v.paused && v.videoWidth ? 2 : (v.currentSrc || v.src ? 1 : 0));
+  videos.sort((a,b) => rank(b.video)-rank(a.video) || b.area - a.area);
   const v = videos[0].video;
   for (const {video} of videos) {
     video.muted = video !== v || $muted;

@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
+import 'windows_cover.dart';
 import 'dart:async';
 import 'dart:math' as math;
 
@@ -61,6 +63,7 @@ class _VideoCardState extends State<VideoCard> {
   }
 
   void _maybeResolveDuration() {
+    if (defaultTargetPlatform == TargetPlatform.windows) return;
     final resolver = widget.resolveDuration;
     final item = widget.item;
     if (resolver == null || item.duration != '-') return;
@@ -182,6 +185,8 @@ class _VideoCardState extends State<VideoCard> {
         ColoredBox(color: colors.surfaceContainerHigh),
         if (widget.coverBuilder != null)
           widget.coverBuilder!(item)
+        else if (thumb != null && thumb.isNotEmpty && defaultTargetPlatform == TargetPlatform.windows)
+          WindowsCover(key: ValueKey((thumb, item.url)), url: thumb, page: item.url, width: grid ? 480 : 300)
         else if (thumb != null && thumb.isNotEmpty)
           CachedNetworkImage(
             imageUrl: thumb,

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io' show Platform;
 import 'dart:convert';
 
 import 'package:dio/dio.dart';
@@ -2480,7 +2481,10 @@ class GenericSiteApi {
       streams = _extractVideoInitialDataStreams(html, url);
     }
     if (streams.isEmpty) {
-      streams = _extractStreams(html, url);
+      if(Platform.isWindows && {'xhamster','tnaflix','qinav'}.contains(site.id)){
+        streams=windowsVideoSources(html,url);
+      }
+      if(streams.isEmpty) streams = _extractStreams(html, url);
     }
     // 聚合站合作站很多是 KVS 模板（xozilla 等：kt_player/flashvars），
     // 通用宽匹配抢不到轮次这些站的签名数据，提前用 KVS 抽取。
@@ -5728,4 +5732,25 @@ class _FetchedPage {
   final String html;
   final String url;
   final String base;
+}
+
+List<StreamQuality> windowsVideoSources(String html,String page){
+  final result=<StreamQuality>[];
+  final base=Uri.parse(page);
+  final tags=RegExp(r'<(?:source|video)\b[^>]*>',caseSensitive:false);
+  for(final tag in tags.allMatches(html)){
+    final node=html_parser.parseFragment(tag[0]!).children.firstOrNull;
+    if(node==null)continue;
+    final a=node.attributes;
+    final raw=a['data-src']??a['src'];
+    if(raw==null || raw.isEmpty || RegExp(r'preview|trailer|mediabook|/ads?/',caseSensitive:false).hasMatch(raw))continue;
+    final parsed=Uri.tryParse(raw);
+    if(parsed==null)continue;
+    final url=base.resolveUri(parsed);
+    if(!{'https','http'}.contains(url.scheme)||url.host.isEmpty||!RegExp(r'\.(mp4|m3u8|webm)$',caseSensitive:false).hasMatch(url.path))continue;
+    final quality=a['label']??a['data-quality']??a['res']??a['size']??url.path;
+    final h=int.tryParse(RegExp(r'(2160|1440|1080|720|540|480|360|240|144)p?').firstMatch(quality)?[1]??'')??0;
+    result.add(StreamQuality(width:(h*16/9).round(),height:h,url:url.toString()));
+  }
+  return result;
 }

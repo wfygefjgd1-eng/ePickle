@@ -25,9 +25,11 @@ class PlayerChrome extends ChangeNotifier {
     }
   }
 
-  Future<void> enterFullscreen(
-      {DeviceOrientation? preferredOrientation}) async {
-    final side = preferredOrientation ??
+  Future<void> enterFullscreen({
+    DeviceOrientation? preferredOrientation,
+  }) async {
+    final side =
+        preferredOrientation ??
         _landscapeSide ??
         DeviceOrientation.landscapeLeft;
     final sideChanged = _landscapeSide != side;
@@ -78,8 +80,9 @@ class PlayerChrome extends ChangeNotifier {
     }
   }
 
-  Future<void> toggleFullscreen(
-      {DeviceOrientation? preferredOrientation}) async {
+  Future<void> toggleFullscreen({
+    DeviceOrientation? preferredOrientation,
+  }) async {
     if (_immersive) {
       await exitFullscreen();
     } else {
@@ -101,7 +104,7 @@ class PlayerChrome extends ChangeNotifier {
     final mq = MediaQuery.of(context);
     final size = mq.size;
     // System already landscape — avoid double rotation.
-    if (size.width > size.height) return child;
+    if (Platform.isWindows || size.width > size.height) return child;
 
     final turns = _landscapeSide == DeviceOrientation.landscapeRight ? 3 : 1;
     final w = size.height;
@@ -161,10 +164,7 @@ class PlayerChrome extends ChangeNotifier {
             // 渲染，而不是落在根 overlay 上呈 90° 侧躺。ScaffoldMessenger.of
             // 取最近的 scope，body 内的 PlaybackHelpers.toast 自动命中这里。
             child: ScaffoldMessenger(
-              child: Scaffold(
-                backgroundColor: Colors.transparent,
-                body: child,
-              ),
+              child: Scaffold(backgroundColor: Colors.transparent, body: child),
             ),
           ),
         ),

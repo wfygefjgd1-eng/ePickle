@@ -62,10 +62,7 @@ void main() {
           find.byIcon(Icons.settings),
           live ? findsNothing : findsOneWidget,
         );
-        expect(
-          find.byType(Forward45Icon),
-          live ? findsNothing : findsOneWidget,
-        );
+        expect(find.byType(Forward45Icon), findsNothing);
         expect(
           find.byType(FeedProgressBar),
           live ? findsNothing : findsOneWidget,

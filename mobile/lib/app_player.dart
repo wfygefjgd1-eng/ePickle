@@ -1,3 +1,4 @@
+import 'dart:ui' show PointerDeviceKind;
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -51,6 +52,12 @@ class PlayerApp extends StatelessWidget {
         selector: (_, value) => value.appearance.tone,
         builder: (context, tone, _) => MaterialApp(
           title: appDisplayName,
+          scrollBehavior: const MaterialScrollBehavior().copyWith(
+            dragDevices: {
+              ...const MaterialScrollBehavior().dragDevices,
+              PointerDeviceKind.mouse,
+            },
+          ),
           debugShowCheckedModeBanner: false,
           theme: AppTheme.light,
           darkTheme: tone == AppTone.orange ? AppTheme.orange : AppTheme.blue,

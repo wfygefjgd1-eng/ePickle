@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import '../widgets/playback_surface.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:video_player/video_player.dart';
@@ -262,6 +263,7 @@ class _VideoPlayerPageState extends State<VideoPlayerPage> {
           fit: StackFit.expand,
           children: [
             IgnorePointer(
+              ignoring: defaultTargetPlatform != TargetPlatform.windows,
               child: StripchatLiveView(
                 roomUrl: browserLiveUrl,
                 muted: widget.muted,
@@ -317,16 +319,7 @@ class _VideoPlayerPageState extends State<VideoPlayerPage> {
     }
     final c = widget.controller;
     if (c != null && c.value.isInitialized) {
-      final ar = c.value.aspectRatio;
-      return ColoredBox(
-        color: Colors.black,
-        child: Center(
-          child: AspectRatio(
-            aspectRatio: (ar.isFinite && ar > 0.05) ? ar : (16 / 9),
-            child: VideoPlayer(c),
-          ),
-        ),
-      );
+      return ColoredBox(color: Colors.black, child: playbackSurface(c));
     }
     final i = widget.currentIndex;
     final thumb = (i >= 0 && i < widget.items.length)
@@ -403,15 +396,15 @@ class _VideoPlayerPageState extends State<VideoPlayerPage> {
   @override
   Widget build(BuildContext context) {
     final showFullscreenButton =
-        defaultTargetPlatform != TargetPlatform.iOS ||
+        defaultTargetPlatform != TargetPlatform.iOS &&
+            defaultTargetPlatform != TargetPlatform.windows ||
         context.select<AppSettings, bool>((s) => s.showFullscreenButton);
     final showMuteButton =
-        defaultTargetPlatform != TargetPlatform.iOS ||
+        defaultTargetPlatform != TargetPlatform.iOS &&
+            defaultTargetPlatform != TargetPlatform.windows ||
         context.select<AppSettings, bool>((s) => s.showMuteButton);
     final showFFButton =
-        !widget.isLive &&
-        (defaultTargetPlatform != TargetPlatform.iOS ||
-            context.select<AppSettings, bool>((s) => s.showFastForwardButton));
+        !widget.isLive && defaultTargetPlatform == TargetPlatform.windows;
     return Stack(
       fit: StackFit.expand,
       children: [

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import '../widgets/playback_surface.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -2290,18 +2291,20 @@ class _SearchFeedScreenState extends State<SearchFeedScreen>
   Widget build(BuildContext context) {
     final immersive = context.select<PlayerChrome, bool>((c) => c.immersive);
     final showSearchBackButton =
-        defaultTargetPlatform != TargetPlatform.iOS ||
+        defaultTargetPlatform != TargetPlatform.iOS &&
+            defaultTargetPlatform != TargetPlatform.windows ||
         context.select<AppSettings, bool>((s) => s.showSearchBackButton);
     final showFullscreenButton =
-        defaultTargetPlatform != TargetPlatform.iOS ||
+        defaultTargetPlatform != TargetPlatform.iOS &&
+            defaultTargetPlatform != TargetPlatform.windows ||
         context.select<AppSettings, bool>((s) => s.showFullscreenButton);
     final showMuteButton =
-        defaultTargetPlatform != TargetPlatform.iOS ||
+        defaultTargetPlatform != TargetPlatform.iOS &&
+            defaultTargetPlatform != TargetPlatform.windows ||
         context.select<AppSettings, bool>((s) => s.showMuteButton);
     final showFFButton =
         widget.site?.kind != SiteKind.live &&
-        (defaultTargetPlatform != TargetPlatform.iOS ||
-            context.select<AppSettings, bool>((s) => s.showFastForwardButton));
+        defaultTargetPlatform == TargetPlatform.windows;
 
     final chrome = context.read<PlayerChrome>();
     return PopScope(
@@ -2398,6 +2401,8 @@ class _SearchFeedScreenState extends State<SearchFeedScreen>
                         return ColoredBox(
                           color: Colors.black,
                           child: IgnorePointer(
+                            ignoring:
+                                defaultTargetPlatform != TargetPlatform.windows,
                             child: StripchatLiveView(
                               roomUrl: _browserPageUrl!,
                               muted: _muted,
@@ -2409,17 +2414,9 @@ class _SearchFeedScreenState extends State<SearchFeedScreen>
                       }
                       final c = _controller;
                       if (c != null && c.value.isInitialized) {
-                        final ar = c.value.aspectRatio;
                         return ColoredBox(
                           color: Colors.black,
-                          child: Center(
-                            child: AspectRatio(
-                              aspectRatio: (ar.isFinite && ar > 0.05)
-                                  ? ar
-                                  : (16 / 9),
-                              child: VideoPlayer(c),
-                            ),
-                          ),
+                          child: playbackSurface(c),
                         );
                       }
                       final thumb = (_index >= 0 && _index < _items.length)
@@ -2460,6 +2457,8 @@ class _SearchFeedScreenState extends State<SearchFeedScreen>
                         return ColoredBox(
                           color: Colors.black,
                           child: IgnorePointer(
+                            ignoring:
+                                defaultTargetPlatform != TargetPlatform.windows,
                             child: StripchatLiveView(
                               roomUrl: _browserPageUrl!,
                               muted: _muted,
@@ -2472,17 +2471,9 @@ class _SearchFeedScreenState extends State<SearchFeedScreen>
                       if (i == _index &&
                           _controller != null &&
                           _controller!.value.isInitialized) {
-                        final ar = _controller!.value.aspectRatio;
                         return ColoredBox(
                           color: Colors.black,
-                          child: Center(
-                            child: AspectRatio(
-                              aspectRatio: (ar.isFinite && ar > 0.05)
-                                  ? ar
-                                  : (16 / 9),
-                              child: VideoPlayer(_controller!),
-                            ),
-                          ),
+                          child: playbackSurface(_controller!),
                         );
                       }
                       final thumb = _items[i].thumb;

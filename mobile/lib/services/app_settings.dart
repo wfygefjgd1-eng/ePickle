@@ -162,7 +162,9 @@ class AppSettings extends ChangeNotifier {
       _skipIntro = p.getBool(_kSkipIntro) ?? true;
       _muted = p.getBool(_kMuted) ?? false;
       _qualityCap = p.getInt(_kQualityCap) ?? 0;
-      final iosDefault = defaultTargetPlatform == TargetPlatform.iOS;
+      final iosDefault =
+          defaultTargetPlatform == TargetPlatform.iOS ||
+          defaultTargetPlatform == TargetPlatform.windows;
       _showSiteBackButton = p.getBool(_kShowSiteBackButton) ?? !iosDefault;
       _showSearchBackButton = p.getBool(_kShowSearchBackButton) ?? !iosDefault;
       _showFullscreenButton = p.getBool(_kShowFullscreenButton) ?? !iosDefault;

@@ -239,7 +239,9 @@ Widget _platformControls(
   AppSettings settings,
 ) {
   final colors = Theme.of(sheet).colorScheme;
-  final isIOS = defaultTargetPlatform == TargetPlatform.iOS;
+  final isIOS =
+      defaultTargetPlatform == TargetPlatform.iOS ||
+      defaultTargetPlatform == TargetPlatform.windows;
   return _SettingsRows(
     children: [
       ListTile(
@@ -336,7 +338,9 @@ Widget _playbackControls(
   VoidCallback? onQualityChanged,
 ) {
   final colors = Theme.of(context).colorScheme;
-  final isIOS = defaultTargetPlatform == TargetPlatform.iOS;
+  final isIOS =
+      defaultTargetPlatform == TargetPlatform.iOS ||
+      defaultTargetPlatform == TargetPlatform.windows;
   return _SettingsRows(
     children: [
       _GroupExpansion(
@@ -399,11 +403,6 @@ Widget _playbackControls(
               label: '声音按钮',
               value: settings.showMuteButton,
               onChanged: settings.setShowMuteButton,
-            ),
-            _Toggle(
-              label: '快进 45 秒按钮',
-              value: settings.showFastForwardButton,
-              onChanged: settings.setShowFastForwardButton,
             ),
           ],
         ),

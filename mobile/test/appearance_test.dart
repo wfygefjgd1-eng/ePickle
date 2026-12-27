@@ -695,7 +695,7 @@ void main() {
   testWidgets(
     'iOS domain and player button settings stay available in collapsed groups',
     (t) async {
-      final (settings, _) = await _start(t);
+      await _start(t);
       await _tap(t, find.byTooltip('设置'));
       await _tap(t, find.text('平台'));
       await _tap(t, find.text('黄果短剧域名'));
@@ -703,13 +703,11 @@ void main() {
       await _tap(t, find.text('取消'));
       await _tap(t, find.text('播放'));
       await _tap(t, find.text('按钮显示'));
-      for (final label in ['站点页返回按钮', '搜索页返回按钮', '全屏按钮', '声音按钮', '快进 45 秒按钮']) {
+      for (final label in ['站点页返回按钮', '搜索页返回按钮', '全屏按钮', '声音按钮']) {
         expect(find.text(label), findsOneWidget);
       }
-      final before = settings.showFastForwardButton;
-      await _tap(t, find.text('快进 45 秒按钮'));
+      expect(find.text('快进 45 秒按钮'), findsNothing);
       await _tap(t, find.text('收起'));
-      expect(settings.showFastForwardButton, !before);
       expect(find.text('按钮显示'), findsNothing);
       await _stop(t);
     },

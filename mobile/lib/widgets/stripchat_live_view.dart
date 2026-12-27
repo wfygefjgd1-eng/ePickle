@@ -1,3 +1,4 @@
+import 'windows_web_video.dart';
 import 'dart:async';
 import 'dart:io';
 
@@ -62,6 +63,12 @@ class StripchatLiveView extends StatefulWidget {
   }
 
   static Future<void> setMuted(bool muted) async {
+    if (Platform.isWindows) {
+      for (final view in _views.values.toList()) {
+        await view.webKey.currentState?.syncVideo(pause: null);
+      }
+      return;
+    }
     try {
       await _control.invokeMethod<void>('setMuted', muted);
     } on PlatformException catch (error) {
@@ -72,6 +79,12 @@ class StripchatLiveView extends StatefulWidget {
   }
 
   static Future<void> kickPlayback() async {
+    if (Platform.isWindows) {
+      for (final view in _views.values.toList()) {
+        await view.webKey.currentState?.syncVideo(pause: false);
+      }
+      return;
+    }
     try {
       await _control.invokeMethod<void>('kickPlayback');
     } on PlatformException catch (error) {
@@ -82,6 +95,12 @@ class StripchatLiveView extends StatefulWidget {
   }
 
   static Future<void> pauseLive() async {
+    if (Platform.isWindows) {
+      for (final view in _views.values.toList()) {
+        await view.webKey.currentState?.syncVideo(pause: true);
+      }
+      return;
+    }
     try {
       await _control.invokeMethod<void>('pauseLive');
     } on PlatformException catch (error) {
@@ -92,6 +111,12 @@ class StripchatLiveView extends StatefulWidget {
   }
 
   static Future<void> resumeLive() async {
+    if (Platform.isWindows) {
+      for (final view in _views.values.toList()) {
+        await view.webKey.currentState?.syncVideo(pause: false);
+      }
+      return;
+    }
     try {
       await _control.invokeMethod<void>('resumeLive');
     } on PlatformException catch (error) {
@@ -104,10 +129,12 @@ class StripchatLiveView extends StatefulWidget {
 
 class _StripchatLiveViewState extends State<StripchatLiveView> {
   late int _id;
+  late GlobalKey<WindowsWebVideoState> webKey;
   bool _playing = false;
   bool _failed = false;
 
   void _register() {
+    webKey = GlobalKey<WindowsWebVideoState>();
     _id = ++StripchatLiveView._nextId;
     _playing = false;
     _failed = false;
@@ -155,6 +182,15 @@ class _StripchatLiveViewState extends State<StripchatLiveView> {
 
   @override
   Widget build(BuildContext context) {
+    if (Platform.isWindows) {
+      return WindowsWebVideo(
+        key: webKey,
+        url: widget.roomUrl,
+        muted: widget.muted,
+        onPlaying: _reveal,
+        onFailure: _fail,
+      );
+    }
     const viewType = 'epickle/stripchat_live';
     final params = <String, dynamic>{
       'url': widget.roomUrl,

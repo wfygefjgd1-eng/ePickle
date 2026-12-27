@@ -1,3 +1,5 @@
+import 'dart:io';
+import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 import 'package:flutter/painting.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -41,6 +43,10 @@ class PrivacyWipe {
   }
 
   static Future<void> nuclearWipe() async {
+    if (Platform.isWindows) {
+      await DefaultCacheManager().emptyCache();
+      return;
+    }
     try {
       await _channel.invokeMethod<void>('nuclearWipe');
     } on PlatformException {
@@ -68,6 +74,7 @@ class PrivacyWipe {
   }
 
   static Future<void> exitApp() async {
+    if (Platform.isWindows) exit(0);
     try {
       await _channel.invokeMethod<void>('exitApp');
     } on PlatformException {

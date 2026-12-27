@@ -140,7 +140,7 @@ class HomePlatforms extends StatelessWidget {
           final minWidth = scale > 1.2 ? 210.0 * scale : 144.0;
           final columns = ((width + gap) / (minWidth + gap)).floor().clamp(
             1,
-            4,
+            width >= 900 ? 8 : 4,
           );
           final count = items.length.clamp(1, columns);
           final size = (width - gap * (count - 1)) / count;

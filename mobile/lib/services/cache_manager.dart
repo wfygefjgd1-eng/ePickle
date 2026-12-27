@@ -8,6 +8,10 @@ import '../utils/privacy_wipe.dart';
 
 /// Automatic cache cleanup with throttling (avoid scanning temp every video).
 class CacheManager {
+  // Windows TEMP is shared by all applications. Never scan or clean it.
+  static Future<Directory> _cacheRoot() => Platform.isWindows
+      ? getApplicationCacheDirectory()
+      : getTemporaryDirectory();
   static const _maxCacheSizeMB = 500;
   static const _targetCacheSizeMB = 300;
   static const _minInterval = Duration(minutes: 30);
@@ -108,7 +112,7 @@ class CacheManager {
       return cached;
     }
     try {
-      final tempDir = await getTemporaryDirectory();
+      final tempDir = await _cacheRoot();
       // Measure the WHOLE temp directory, not just libCachedImageData:
       // once the image-cache dir exists it would otherwise mask growth in
       // flutter_cache_manager files and any temp downloads, so the 500 MB
@@ -138,7 +142,7 @@ class CacheManager {
   static Future<void> _cleanCache() async {
     try {
       await DefaultCacheManager().emptyCache();
-      final tempDir = await getTemporaryDirectory();
+      final tempDir = await _cacheRoot();
       final now = DateTime.now();
 
       Future<void> deleteOlderThan(int days) async {
@@ -176,7 +180,7 @@ class CacheManager {
   static Future<void> clearAllCache() async {
     try {
       await DefaultCacheManager().emptyCache();
-      final tempDir = await getTemporaryDirectory();
+      final tempDir = await _cacheRoot();
       int scanned = 0;
       await for (final entity
           in tempDir.list(recursive: true, followLinks: false)) {

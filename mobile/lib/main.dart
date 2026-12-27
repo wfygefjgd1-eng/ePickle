@@ -16,7 +16,6 @@ import 'utils/http_client.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  VideoPlayerMediaKit.ensureInitialized(windows: true);
 
   // Smoother scrolling on high-refresh displays (paired with native mode pick).
   if (Platform.isAndroid) {
@@ -35,6 +34,13 @@ Future<void> main() async {
     settings.load(),
     layout.load(),
   ]);
+
+  if (Platform.isWindows) {
+    // libmpv opens playlists and segments outside Dio. Propagate the user's
+    // active local HTTP proxy before loading the native playback library.
+    await AppHttpClient.configureWindowsMediaProxy();
+    VideoPlayerMediaKit.ensureInitialized(windows: true);
+  }
 
   // Wipe transient caches on every cold start so disk usage never grows
   // unbounded (the app has no download feature). Deferred to after the first
@@ -64,9 +70,5 @@ Future<void> main() async {
     });
   });
 
-  runApp(PlayerApp(
-    settings: settings,
-    layout: layout,
-    history: history,
-  ));
+  runApp(PlayerApp(settings: settings, layout: layout, history: history));
 }

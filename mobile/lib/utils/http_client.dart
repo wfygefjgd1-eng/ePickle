@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:dio/dio.dart';
 import 'package:dio/io.dart';
+import 'package:flutter/services.dart';
 
 import 'http_headers.dart';
 import 'system_proxy.dart';
@@ -116,6 +117,25 @@ class AppHttpClient {
     return 'DIRECT';
   }
 
+  static Future<void> configureWindowsMediaProxy() async {
+    final host = proxyEnabled ? proxyHost : _systemHost;
+    final port = proxyEnabled ? proxyPort : _systemPort;
+    final type = proxyEnabled ? proxyType : _systemType;
+    if (!Platform.isWindows ||
+        type != 'http' ||
+        port < 1 ||
+        port > 65535 ||
+        host == null ||
+        (host != 'localhost' &&
+            InternetAddress.tryParse(host)?.isLoopback != true)) {
+      return;
+    }
+    final proxy = Uri(scheme: 'http', host: host, port: port).toString();
+    await const MethodChannel(
+      'gan/windows',
+    ).invokeMethod<void>('mediaProxy', proxy);
+  }
+
   static Dio create({
     Map<String, dynamic>? headers,
     Duration connectTimeout = const Duration(seconds: 18),
@@ -131,10 +151,7 @@ class AppHttpClient {
       BaseOptions(
         connectTimeout: connectTimeout,
         receiveTimeout: receiveTimeout,
-        headers: {
-          ...AppHttpHeaders.browser,
-          if (headers != null) ...headers,
-        },
+        headers: {...AppHttpHeaders.browser, if (headers != null) ...headers},
         followRedirects: true,
         maxRedirects: 8,
         validateStatus: (s) => s != null && s < 500,

@@ -1,6 +1,7 @@
 // Windows-only release check. Uses a local silent video and no external sites.
 import 'dart:async';
 import 'dart:io';
+import 'package:epickle/utils/http_headers.dart';
 
 import 'package:epickle/widgets/windows_web_video.dart';
 import 'package:flutter/material.dart';
@@ -15,26 +16,36 @@ Future<void> main() async {
       report.writeAsStringSync('$text\n', mode: FileMode.append, flush: true);
   try {
     final video = File('tool/portrait.mp4').absolute;
-    final player = VideoPlayerController.file(video);
-    runApp(MaterialApp(home: Scaffold(body: VideoPlayer(player))));
-    await player.initialize().timeout(const Duration(seconds: 20));
-    if (player.value.size != const Size(180, 320)) {
-      throw StateError('Invalid video dimensions: ${player.value.size}');
-    }
-    await player.play();
-    await Future<void>.delayed(const Duration(milliseconds: 600));
-    if ((await player.position ?? Duration.zero) <= Duration.zero) {
-      throw StateError('Playback did not advance');
-    }
-    log('Native video playing: 180x320');
-    runApp(const SizedBox.shrink());
-    await WidgetsBinding.instance.endOfFrame;
-    await player.dispose();
-
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     final uri = 'http://127.0.0.1:${server.port}/';
     server.listen((req) async {
       final res = req.response;
+      if (req.uri.path != '/') {
+        final path = req.uri.path;
+        final ref = req.headers.value('referer');
+        log('GET $path; page header: ${ref == uri}');
+        if (ref != uri) {
+          res.statusCode = 403;
+        } else if (path == '/stream.m3u8') {
+          res.headers.contentType = ContentType(
+            'application',
+            'vnd.apple.mpegurl',
+          );
+          res.write(
+            '#EXTM3U\n#EXT-X-TARGETDURATION:3\n#EXT-X-MEDIA-SEQUENCE:0\n#EXTINF:3.0,\nclip.ts\n#EXT-X-ENDLIST\n',
+          );
+        } else if (path == '/clip.ts' || path == '/clip.mp4') {
+          final ts = path.endsWith('.ts');
+          final bytes = await (ts ? File('tool/clip.ts') : video).readAsBytes();
+          res.headers.contentType = ContentType('video', ts ? 'mp2t' : 'mp4');
+          res.contentLength = bytes.length;
+          res.add(bytes);
+        } else {
+          res.statusCode = 404;
+        }
+        await res.close();
+        return;
+      }
       res.headers.contentType = ContentType.html;
       res.write('''<!doctype html><html><body>
         <video style="display:none"></video>
@@ -52,6 +63,30 @@ Future<void> main() async {
         </script></body></html>''');
       await res.close();
     });
+    for (final path in ['clip.mp4', 'stream.m3u8']) {
+      final target = Uri.parse('$uri$path');
+      final player = VideoPlayerController.networkUrl(
+        target,
+        httpHeaders: AppHttpHeaders.forMediaUrl(
+          target.toString(),
+          pageUrl: uri,
+        ),
+      );
+      runApp(MaterialApp(home: Scaffold(body: VideoPlayer(player))));
+      await player.initialize().timeout(const Duration(seconds: 20));
+      if (player.value.size != const Size(180, 320)) {
+        throw StateError('Invalid video dimensions: ${player.value.size}');
+      }
+      await player.play();
+      await Future<void>.delayed(const Duration(milliseconds: 800));
+      if ((await player.position ?? Duration.zero) <= Duration.zero) {
+        throw StateError('Playback did not advance');
+      }
+      log('Native $path playing: 180x320');
+      runApp(const SizedBox.shrink());
+      await WidgetsBinding.instance.endOfFrame;
+      await player.dispose();
+    }
     final key = GlobalKey<WindowsWebVideoState>();
     final ready = Completer<void>();
     runApp(

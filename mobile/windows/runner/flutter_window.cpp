@@ -33,6 +33,19 @@ bool FlutterWindow::OnCreate() {
       flutter_controller_->engine()->messenger(), "gan/windows",
       &flutter::StandardMethodCodec::GetInstance());
   desktop.SetMethodCallHandler([this](const auto& call, auto result) {
+    if (call.method_name() == "mediaProxy") {
+      // Process-local only. Preserve explicit environment configuration.
+      const auto& address = std::get<std::string>(*call.arguments());
+      if (!GetEnvironmentVariableA("http_proxy", nullptr, 0) &&
+          !GetEnvironmentVariableA("https_proxy", nullptr, 0)) {
+        _putenv_s("http_proxy", address.c_str());
+        if (!GetEnvironmentVariableA("no_proxy", nullptr, 0)) {
+          _putenv_s("no_proxy", "localhost,127.0.0.1,::1");
+        }
+      }
+      result->Success();
+      return;
+    }
     if (call.method_name() == "proxy") {
       WINHTTP_CURRENT_USER_IE_PROXY_CONFIG config{};
       std::string proxy;

@@ -65,7 +65,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "17"
@@ -105,15 +105,16 @@ jobs:
           retention-days: 30
 
   ios:
-    needs: quality
     if: ${{ github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && contains(fromJSON('["ios","all"]'), github.event.inputs.platforms)) }}
-    # macos-14（ARM64）已于 2026-11-02 下线。2026-11 中旬起 GitHub 的
-    # macOS 15/26 ARM64 托管机频繁「分配到机器但永不上线」，排队 15 分钟
-    # 后任务被自动取消（actions/runner-images#15291）。Intel 镜像不受该
-    # 故障影响，且 Flutter 3.47.1 仍提供 x64 SDK，产物同样是 arm64 设备包。
-    runs-on: macos-15-intel
-    timeout-minutes: 60
-    steps:
+    runs-on: macos-latest
+    timeout-minutes: 25
+    # A successful Intel retry should leave the workflow green. The two
+    # dependent jobs below handle missing artifacts and check failures.
+    continue-on-error: true
+    outputs:
+      uploaded: ${{ steps.ipa.outcome }}
+      checks_failed: ${{ steps.analysis.outcome == 'failure' || steps.tests.outcome == 'failure' }}
+    steps: &ios_steps
       - uses: actions/checkout@v7
 
       - uses: subosito/flutter-action@v2
@@ -126,12 +127,22 @@ jobs:
         working-directory: mobile
         run: flutter pub get
 
+      - name: Analyze
+        id: analysis
+        working-directory: mobile
+        run: flutter analyze --no-pub
+
+      - name: Test
+        id: tests
+        working-directory: mobile
+        run: flutter test --no-pub --reporter expanded
+
       - name: Build iOS release (no codesign)
         working-directory: mobile
         run: |
           set -euo pipefail
           # Flutter may still complain about Development Team; fall back to xcodebuild.
-          if flutter build ios --release --no-codesign 2>&1 | tee /tmp/flutter_ios_build.log; then
+          if flutter build ios --no-pub --release --no-codesign 2>&1 | tee /tmp/flutter_ios_build.log; then
             if [ -d "build/ios/iphoneos/Runner.app" ]; then
               echo "Runner.app ready"
               exit 0
@@ -259,6 +270,7 @@ jobs:
           ls -lh build/dist/
 
       - uses: actions/upload-artifact@v7
+        id: ipa
         with:
           name: ios-ipa
           path: |
@@ -266,6 +278,22 @@ jobs:
             mobile/build/dist/SHA256-iOS.txt
           if-no-files-found: error
           retention-days: 30
+
+  ios-intel:
+    needs: ios
+    if: ${{ !cancelled() && needs.ios.result != 'skipped' && needs.ios.outputs.uploaded != 'success' && needs.ios.outputs.checks_failed != 'true' }}
+    runs-on: macos-15-intel
+    timeout-minutes: 60
+    steps: *ios_steps
+
+  ios-check-failed:
+    needs: ios
+    if: ${{ !cancelled() && needs.ios.outputs.checks_failed == 'true' }}
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          echo "::error::iOS analysis or tests failed. See the ios job for details."
+          exit 1
 
   windows:
     runs-on: windows-2022
@@ -314,8 +342,12 @@ jobs:
             mobile/windows/SHA256-Windows.txt
 
   publish:
-    needs: [quality, android, ios, windows]
-    if: ${{ github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && github.event.inputs.platforms == 'all') }}
+    needs: [quality, android, ios, ios-intel, ios-check-failed, windows]
+    if: >-
+      ${{ !cancelled() && needs.quality.result == 'success' &&
+      needs.android.result == 'success' && needs.windows.result == 'success' &&
+      (needs.ios.outputs.uploaded == 'success' || needs.ios-intel.result == 'success') &&
+      (github.ref_type == 'tag' || github.event.inputs.platforms == 'all') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4

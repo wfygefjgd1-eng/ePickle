@@ -108,13 +108,10 @@ jobs:
     if: ${{ github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && contains(fromJSON('["ios","all"]'), github.event.inputs.platforms)) }}
     runs-on: macos-latest
     timeout-minutes: 25
-    # A successful Intel retry should leave the workflow green. The two
-    # dependent jobs below handle missing artifacts and check failures.
-    continue-on-error: true
-    outputs:
-      uploaded: ${{ steps.ipa.outcome }}
-      checks_failed: ${{ steps.analysis.outcome == 'failure' || steps.tests.outcome == 'failure' }}
-    steps: &ios_steps
+    steps:
+      - name: Verify Apple Silicon
+        run: test "$(uname -m)" = arm64
+
       - uses: actions/checkout@v7
 
       - uses: subosito/flutter-action@v2
@@ -279,22 +276,6 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-  ios-intel:
-    needs: ios
-    if: ${{ !cancelled() && needs.ios.result != 'skipped' && needs.ios.outputs.uploaded != 'success' && needs.ios.outputs.checks_failed != 'true' }}
-    runs-on: macos-15-intel
-    timeout-minutes: 60
-    steps: *ios_steps
-
-  ios-check-failed:
-    needs: ios
-    if: ${{ !cancelled() && needs.ios.outputs.checks_failed == 'true' }}
-    runs-on: ubuntu-latest
-    steps:
-      - run: |
-          echo "::error::iOS analysis or tests failed. See the ios job for details."
-          exit 1
-
   windows:
     runs-on: windows-2022
     if: ${{ github.ref_type == 'tag' || github.event.inputs.platforms == 'all' || github.event.inputs.platforms == 'windows' }}
@@ -342,15 +323,15 @@ jobs:
             mobile/windows/SHA256-Windows.txt
 
   publish:
-    needs: [quality, android, ios, ios-intel, ios-check-failed, windows]
+    needs: [quality, android, ios, windows]
     if: >-
       ${{ !cancelled() && needs.quality.result == 'success' &&
       needs.android.result == 'success' && needs.windows.result == 'success' &&
-      (needs.ios.outputs.uploaded == 'success' || needs.ios-intel.result == 'success') &&
+      needs.ios.result == 'success' &&
       (github.ref_type == 'tag' || github.event.inputs.platforms == 'all') }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           path: artifacts
 
@@ -386,7 +367,7 @@ jobs:
 
           | 平台 | 文件 | 说明 |
           |------|------|------|
-          | **Windows** | `GaN-Windows-x64.exe` | x64，双击运行，自动解压，网页播放使用系统 WebView2 |
+          | **Windows** | \`GaN-Windows-x64.exe\` | x64，双击运行，自动解压，网页播放使用系统 WebView2 |
           | **Android** | \`${MOBILE_NAME}-v${VER}-Android.apk\` | ARM64，调试证书签名，证书不同时无法覆盖安装 |
           | **iOS** | \`${MOBILE_NAME}-v${VER}-iOS.ipa\` | **未签名**，需 Sideloadly / 全能签 / TrollStore 等自签 |
 
@@ -412,7 +393,7 @@ jobs:
               --notes "$NOTES"
           else
             TAG_ARGS=(--target "$GITHUB_SHA")
-            if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" >/dev/null 2>&1; then
               TAG_ARGS=(--verify-tag)
             fi
             gh release create "$TAG" "${ARGS[@]}" "${TAG_ARGS[@]}" --repo "$GITHUB_REPOSITORY" \

@@ -27,6 +27,7 @@ import '../services/media_prewarm.dart';
 import '../services/player_chrome.dart';
 import '../services/source_catalog.dart';
 import '../services/watch_history.dart';
+import '../utils/request_scope.dart';
 import '../utils/http_headers.dart';
 import '../utils/playback_helpers.dart';
 import '../widgets/player_settings_sheet.dart';
@@ -109,6 +110,7 @@ class VideoFeedScreenState extends State<VideoFeedScreen>
   int _genericPage = 1;
   bool _pageLoading = false;
   bool _muted = false;
+  var _requests = RequestScope();
   bool _active = false;
   bool _appInForeground = true;
   bool _allowPop = false;
@@ -574,6 +576,7 @@ class VideoFeedScreenState extends State<VideoFeedScreen>
   }
 
   void stopPlaybackImmediately({bool leavingScreen = true}) {
+    _resetRequests();
     _watchSession.leaving();
     _active = false;
     if (leavingScreen) {
@@ -667,6 +670,14 @@ class VideoFeedScreenState extends State<VideoFeedScreen>
     return player;
   }
 
+  // The provider instances also serve the search page underneath us.
+  // Retire only this route, including multistep requests still resolving.
+  void _resetRequests() {
+    final old = _requests;
+    _requests = RequestScope();
+    old.cancel('player paused');
+  }
+
   void _cancelBackgroundWork() {
     _preloadCycle++;
     // Reset the wave marker so a resumed app re-arms preloading instead of
@@ -680,11 +691,7 @@ class VideoFeedScreenState extends State<VideoFeedScreen>
     _loadMoreTimer = null;
     _liveWatchdog?.cancel();
     _liveWatchdog = null;
-    context.read<PhubApi>().cancelRequests('app backgrounded');
-    context.read<XvideosApi>().cancelRequests('app backgrounded');
-    context.read<MitaoApi>().cancelRequests('app backgrounded');
-    context.read<HuangGuoApi>().cancelRequests('app backgrounded');
-    context.read<GenericSiteApi>().cancelRequests('app backgrounded');
+    _resetRequests();
     _disposeInitializingPlayersSync();
     _disposePreloadSync();
   }
@@ -796,6 +803,7 @@ class VideoFeedScreenState extends State<VideoFeedScreen>
   }
 
   Future<void> _runPreloadCycle(int seq) async {
+    unawaited(_warmNextTitle(seq, _currentIndex + 1));
     // Details are cheap HTML fetches — start them all up front in parallel so
     // each fill finds a warm detail.
     for (var slot = 0; slot < _preloadSlotCount; slot++) {
@@ -939,7 +947,10 @@ class VideoFeedScreenState extends State<VideoFeedScreen>
         s.id != 'huangguo';
   }
 
-  Future<List<VideoItem>> _fetchBatch({required bool isCold}) async {
+  Future<List<VideoItem>> _fetchBatch({required bool isCold}) =>
+      _requests.run(() => _fetchBatchForRoute(isCold: isCold));
+
+  Future<List<VideoItem>> _fetchBatchForRoute({required bool isCold}) async {
     // Cold: few URLs, fail fast (less spinner). Warm: more variety.
     final limit = isCold ? 10 : 30;
     final maxUrls = isCold ? 2 : 5;
@@ -1032,7 +1043,10 @@ class VideoFeedScreenState extends State<VideoFeedScreen>
     }
   }
 
-  Future<VideoDetail> _fetchDetail(String url) {
+  Future<VideoDetail> _fetchDetail(String url) =>
+      _requests.run(() => _fetchDetailForRoute(url));
+
+  Future<VideoDetail> _fetchDetailForRoute(String url) {
     // Prefer host-based adapters when FreePorn (or other directories) link out.
     final host = Uri.tryParse(url)?.host ?? '';
     bool matchesHost(String domain) =>
@@ -1106,19 +1120,6 @@ class VideoFeedScreenState extends State<VideoFeedScreen>
           _error = '内容不存在(404)';
         }
       });
-      // PH / X titles are English — batch translate after list load.
-      // 裁剪会把索引整体左移:按"新增条数从尾部反推"才能对准本批新条目,
-      // 用裁剪前的旧长度会空跑甚至翻不出本批标题。
-      final translateStart = (_items.length - addedCount).clamp(
-        0,
-        _items.length,
-      );
-      if (widget.kind != VideoFeedKind.zhong &&
-          widget.site?.kind != SiteKind.live &&
-          _items.length > translateStart) {
-        // ignore: unawaited_futures
-        _translateItemsRange(translateStart);
-      }
       // First list landed: warm the details of the first items right away —
       // the imminent first play reuses the same in-flight fetch via
       // _detailFor, and the next swipes hit a warm cache.
@@ -1248,7 +1249,11 @@ class VideoFeedScreenState extends State<VideoFeedScreen>
       return Future.value(prewarmed);
     }
     late final Future<VideoDetail> future;
-    future = _fetchDetail(url)
+    future = FeedDetailCache.resolve(
+      url,
+      () => _fetchDetail(url),
+      isCurrent: () => mounted && identical(_inflightDetails[index], future),
+    )
         .then((detail) {
           if (mounted &&
               identical(_inflightDetails[index], future) &&
@@ -1444,7 +1449,7 @@ class VideoFeedScreenState extends State<VideoFeedScreen>
     try {
       await _playIndexInner(index, resumeFrom: resumeFrom);
     } catch (e) {
-      debugPrint('ePickle _playIndex error: $e');
+      if (kDebugMode) debugPrint('GaN playback: ${e.runtimeType}');
       if (mounted) {
         try {
           setState(() => _pageLoading = false);
@@ -1580,7 +1585,7 @@ class VideoFeedScreenState extends State<VideoFeedScreen>
         preloaded,
         fallbackSec: preloadDetail?.durationSec ?? 0,
       );
-      final title = preloadDetail?.title ?? item.title;
+      final title = SavedVideo.playbackTitle(item, preloadDetail?.title);
       final speed = preloadStream != null
           ? PlaybackHelpers.estimateBaseSpeed(preloadStream.height)
           : 1500;
@@ -1640,10 +1645,7 @@ class VideoFeedScreenState extends State<VideoFeedScreen>
       _startProgressTimer();
       WakelockPlus.enable();
       _consecutiveFailures = 0;
-      if (preloadDetail != null) {
-        // ignore: unawaited_futures
-        _translateTitleOnly(preloadDetail.title);
-      }
+      unawaited(_translateTitleOnly(_titleText));
       if (mounted) setState(() {});
 
       // If slot 0 was consumed, shift any slot already holding index+1 into
@@ -1749,7 +1751,7 @@ class VideoFeedScreenState extends State<VideoFeedScreen>
         index: index,
         item: item,
         pageUrl: page,
-        title: detail.title.isNotEmpty ? detail.title : item.title,
+        title: SavedVideo.playbackTitle(item, detail.title),
         live: false,
         detail: detail,
       );
@@ -1767,7 +1769,7 @@ class VideoFeedScreenState extends State<VideoFeedScreen>
         index: index,
         item: item,
         pageUrl: page,
-        title: detail.title.isNotEmpty ? detail.title : item.title,
+        title: SavedVideo.playbackTitle(item, detail.title),
         live: false,
         detail: detail,
       );
@@ -1863,7 +1865,7 @@ class VideoFeedScreenState extends State<VideoFeedScreen>
           index: index,
           item: item,
           pageUrl: page,
-          title: detail.title.isNotEmpty ? detail.title : item.title,
+          title: SavedVideo.playbackTitle(item, detail.title),
           live: false,
           detail: detail,
         );
@@ -1908,7 +1910,7 @@ class VideoFeedScreenState extends State<VideoFeedScreen>
     );
     setState(() {
       _pageLoading = false;
-      _titleText = detail.title;
+      _titleText = SavedVideo.playbackTitle(item, detail.title);
       _totalTime.value = PlaybackHelpers.fmtDuration(effDur);
     });
     if (resume != null) {
@@ -1959,7 +1961,7 @@ class VideoFeedScreenState extends State<VideoFeedScreen>
     _recordWatch(item);
     _startProgressTimer();
     WakelockPlus.enable();
-    _translateTitleOnly(detail.title);
+    unawaited(_translateTitleOnly(_titleText));
     if (mounted) setState(() {});
 
     CacheManager.onVideoPlayed();
@@ -2116,7 +2118,7 @@ class VideoFeedScreenState extends State<VideoFeedScreen>
   /// report the failure rather than switching to an unrelated feed.
   void _onNativeLiveFailed(String message) {
     if (!mounted || !_canRun || _browserLiveUrl == null) return;
-    debugPrint('ePickle live auto-skip: $message');
+    if (kDebugMode) debugPrint('GaN live room skipped');
     if (_items.length < 2) {
       PlaybackHelpers.toast(context, message);
       return;
@@ -2379,14 +2381,12 @@ class VideoFeedScreenState extends State<VideoFeedScreen>
     // 翻译是一次网络往返，期间用户可能已滑到下一条：记住本次播放的 seq，
     // 返回时已换片就不再把旧标题的译文盖到新片的标题栏上。
     final seq = _loadSeq;
-    // Already Chinese (e.g. 中 tab) — keep as-is.
-    if (!Translator.needsTranslation(title)) {
-      if (mounted && seq == _loadSeq) setState(() => _titleText = title);
-      return;
-    }
+    if (!Translator.needsTranslation(title)) return;
     try {
       final zh = await context.read<Translator>().enToZh(title);
-      if (!mounted || zh.isEmpty || seq != _loadSeq) return;
+      if (!mounted || zh.isEmpty || seq != _loadSeq || _titleText != title) {
+        return;
+      }
       setState(() => _titleText = zh);
       // Also update list item so next swipe shows Chinese immediately.
       final i = _currentIndex;
@@ -2404,48 +2404,31 @@ class VideoFeedScreenState extends State<VideoFeedScreen>
     } catch (_) {}
   }
 
-  /// Batch-translate newly loaded English titles; prioritize near current index.
-  Future<void> _translateItemsRange(int start) async {
-    if (start < 0 || start >= _items.length) return;
-    if (widget.kind == VideoFeedKind.zhong ||
-        widget.site?.kind == SiteKind.live) {
+  // The current title is translated on playback. Warm just the next
+  // one, using the same cache, so a swipe never queues an entire page.
+  Future<void> _warmNextTitle(int seq, int index) async {
+    if (_settings?.aggressivePrewarm != true ||
+        widget.site?.kind == SiteKind.live ||
+        widget.kind == VideoFeedKind.zhong ||
+        index >= _items.length) {
       return;
     }
+    final item = _items[index];
+    final title = SavedVideo.playbackTitle(item, _detailCache[index]?.title);
+    if (!Translator.needsTranslation(title)) return;
     try {
-      final slice = _items.sublist(start);
-      final urls = slice.map((e) => e.url).toList();
-      final titles = slice.map((e) => e.title).toList();
-      // Translate current neighborhood first (snappier UI), then the rest.
-      final order = List<int>.generate(titles.length, (i) => i);
-      order.sort((a, b) {
-        final da = ((start + a) - _currentIndex).abs();
-        final db = ((start + b) - _currentIndex).abs();
-        return da.compareTo(db);
-      });
-      final orderedTitles = [for (final i in order) titles[i]];
-      final zhOrdered = await context.read<Translator>().batchEnToZh(
-        orderedTitles,
-        isCurrent: () => mounted,
+      await context.read<Translator>().visibleTitleToZh(
+        title,
+        isCurrent: () => _canRun &&
+            seq == _loadSeq &&
+            _settings?.aggressivePrewarm == true &&
+            index == _currentIndex + 1 &&
+            index < _items.length &&
+            _items[index].viewkey == item.viewkey,
       );
-      if (!mounted) return;
-      final zh = List<String>.filled(titles.length, '');
-      for (var k = 0; k < order.length; k++) {
-        zh[order[k]] = zhOrdered[k];
-      }
-      setState(() {
-        for (var i = 0; i < zh.length; i++) {
-          final idx = start + i;
-          if (idx >= _items.length) break;
-          if (_items[idx].url != urls[i]) continue;
-          if (zh[i].isEmpty || zh[i] == titles[i]) continue;
-          _items[idx] = _items[idx].copyWith(title: zh[i]);
-          if (idx == _currentIndex &&
-              (_titleText == titles[i] || _titleText.isEmpty)) {
-            _titleText = zh[i];
-          }
-        }
-      });
-    } catch (_) {}
+    } catch (_) {
+      // A failed speculative translation must not interrupt playback.
+    }
   }
 
   /// Forget every playhead the previous decoder taught us. Called whenever a
@@ -2696,13 +2679,6 @@ class VideoFeedScreenState extends State<VideoFeedScreen>
       canPop: _allowPop || defaultTargetPlatform == TargetPlatform.iOS,
       onPopInvokedWithResult: (didPop, _) {
         if (didPop) {
-          // 页面此刻正在退出、context 仍有效：取消在途的列表/详情请求
-          // （退后台路径的 _cancelBackgroundWork 已做，退出路径此前没有）。
-          context.read<PhubApi>().cancelRequests('feed disposed');
-          context.read<XvideosApi>().cancelRequests('feed disposed');
-          context.read<MitaoApi>().cancelRequests('feed disposed');
-          context.read<HuangGuoApi>().cancelRequests('feed disposed');
-          context.read<GenericSiteApi>().cancelRequests('feed disposed');
           stopPlaybackImmediately();
           return;
         }

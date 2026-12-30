@@ -361,7 +361,8 @@ class SourceCatalog {
     SiteTag(id: 'shaved', label: '\u5243\u5149', icon: Icons.cleaning_services_outlined, iconSelected: Icons.cleaning_services),
     SiteTag(id: 'c2c', label: '\u8054\u9ea6', icon: Icons.videocam_outlined, iconSelected: Icons.videocam),
     SiteTag(id: 'outdoor', label: '\u6237\u5916', icon: Icons.landscape_outlined, iconSelected: Icons.landscape),
-    SiteTag(id: 'hd', label: '\u9ad8\u6e05', icon: Icons.hd_outlined, iconSelected: Icons.hd),
+    // The room list exposes no resolution, and the site's HD hashtag
+    // returns no rooms. Do not infer HD from arbitrary text.
   ];
 
   static const vodDirectoryTags = <SiteTag>[

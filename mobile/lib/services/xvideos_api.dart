@@ -5,6 +5,7 @@ import 'dart:math';
 import 'package:dio/dio.dart';
 
 import '../models/video_item.dart';
+import '../utils/request_scope.dart';
 import '../utils/http_client.dart';
 import '../utils/http_headers.dart';
 import 'mirror_ranker.dart';
@@ -82,7 +83,7 @@ class XvideosApi {
   );
 
   XvideosApi({Dio? dio, CancelToken? cancelToken})
-      : _cancelToken = cancelToken ?? CancelToken(),
+      : _requests = RequestScope(parent: cancelToken),
         _dio = dio ??
             AppHttpClient.create(
               headers: {
@@ -129,12 +130,12 @@ class XvideosApi {
   }
 
   final Dio _dio;
-  CancelToken _cancelToken;
+  RequestScope _requests;
 
   void cancelRequests([String reason = 'cancelled']) {
-    final token = _cancelToken;
-    _cancelToken = CancelToken();
-    if (!token.isCancelled) token.cancel(reason);
+    final previous = _requests;
+    _requests = RequestScope();
+    previous.cancel(reason);
   }
 
   Future<String> _getHtml(String url) async {
@@ -213,16 +214,8 @@ class XvideosApi {
   }
 
   Future<String> _getHtmlOnce(String url) async {
-    final token = CancelToken();
-    // Cascade the instance-level cancel (page exit / tab switch).
-    if (_cancelToken.isCancelled) {
-      token.cancel();
-    } else {
-      // ignore: discarded_futures
-      _cancelToken.whenCancel.then((_) {
-        if (!token.isCancelled) token.cancel();
-      });
-    }
+    final requests = _requests;
+    final token = requests.acquire();
     final Response<String> res;
     try {
       res = await _dio
@@ -248,6 +241,8 @@ class XvideosApi {
         AppHttpClient.markProxySuspect();
       }
       rethrow;
+    } finally {
+      requests.release(token);
     }
     final status = res.statusCode ?? 0;
     if (status == 401 || status == 403) {

@@ -1,4 +1,6 @@
+import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -41,7 +43,6 @@ void main() {
     }
   });
 
-
   test(
     'live source diagnostic reaches final media playlists',
     () async {
@@ -65,7 +66,7 @@ void main() {
           };
           if (feed.isEmpty) throw StateError('empty feed');
           // ignore: avoid_print
-          print('$id feed OK: ${feed.first.url}');
+          print('$id feed OK (${feed.length} cards)');
           if (site.isStripchat) {
             // WebRTC needs native player verification, beyond this HTTP test.
             // ignore: avoid_print
@@ -80,7 +81,7 @@ void main() {
           };
           if (detail.streams.isEmpty) throw StateError('no media address');
           // ignore: avoid_print
-          print('$id media candidate: ${detail.streams.first.url}');
+          print('$id media candidates: ${detail.streams.length}');
           final mediaErrors = <String>[];
           StreamQuality? playable;
           for (final stream in detail.streams) {
@@ -89,17 +90,20 @@ void main() {
               playable = stream;
               break;
             } catch (error) {
-              mediaErrors.add(error.toString());
+              mediaErrors.add(_diagnostic(error));
             }
           }
-          if (playable == null) throw StateError(mediaErrors.join('; '));
+          if (playable == null) {
+            failures.add('$id media: ${mediaErrors.toSet().join(', ')}');
+            continue;
+          }
           // Useful when this opt-in test is run manually during source repairs.
           // ignore: avoid_print
-          print('$id OK: ${feed.first.url} -> ${playable.url}');
+          print('$id OK (${playable.url.contains('.m3u8') ? 'HLS' : 'file'})');
         } catch (error) {
-          failures.add('$id: $error');
+          failures.add('$id: ${_diagnostic(error)}');
           // ignore: avoid_print
-          print('$id FAILED: $error');
+          print('$id FAILED: ${_diagnostic(error)}');
         }
       }
       expect(failures, isEmpty, reason: failures.join('\n'));
@@ -126,65 +130,102 @@ Future<void> _probeMedia(
     connectTimeout: const Duration(seconds: 12),
     receiveTimeout: const Duration(seconds: 15),
   );
-  final uri = Uri.parse(stream.url);
-  if (!uri.path.toLowerCase().contains('.m3u8')) {
-    final response = await dio.get<List<int>>(
+  try {
+    final uri = Uri.parse(stream.url);
+    if (!uri.path.toLowerCase().contains('.m3u8')) {
+      return await _probePrefix(dio, stream.url);
+    }
+    final response = await dio.get<ResponseBody>(
       stream.url,
-      options: Options(
-        responseType: ResponseType.bytes,
-        headers: {'Range': 'bytes=0-2047'},
+      options: Options(responseType: ResponseType.stream),
+    );
+    if (response.statusCode != 200 || response.data == null) {
+      throw StateError('HTTP ${response.statusCode}');
+    }
+    final buf = BytesBuilder(copy: false);
+    await for (final chunk in response.data!.stream) {
+      if (buf.length + chunk.length > 2 * 1024 * 1024) {
+        throw StateError('oversize playlist');
+      }
+      buf.add(chunk);
+    }
+    final body = utf8.decode(buf.takeBytes(), allowMalformed: true);
+    if (!body.trimLeft().startsWith('#EXTM3U')) {
+      throw StateError('invalid playlist');
+    }
+    final variant = body
+        .split(RegExp(r'\r?\n'))
+        .map((line) => line.trim())
+        .firstWhere(
+          (line) => line.isNotEmpty && !line.startsWith('#'),
+          orElse: () => '',
+        );
+    if (variant.isEmpty) throw StateError('empty playlist');
+    final next = response.realUri.resolve(variant);
+    if (body.contains('#EXTINF')) {
+      return await _probePrefix(dio, next.toString());
+    }
+    await _probeMedia(
+      StreamQuality(
+        width: stream.width,
+        height: stream.height,
+        url: next.toString(),
+        referer: stream.referer,
+        headers: stream.headers,
       ),
+      pageUrl,
+      depth: depth + 1,
     );
-    expect(response.statusCode, anyOf(200, 206));
-    expect(response.data, isNotEmpty);
-    final contentType = response.headers.value('content-type') ?? '';
-    expect(
-      contentType,
-      isNot(contains('text/html')),
-      reason: 'An HTML player page is not a media stream',
-    );
-    expect(
-      contentType,
-      isNot(contains('application/json')),
-      reason: 'A JSON media index needs resolution before playback',
-    );
-    return;
+  } finally {
+    dio.close(force: true);
   }
+}
 
-  final response = await dio.get<String>(stream.url);
-  expect(response.statusCode, 200);
-  final body = response.data ?? '';
-  expect(body, contains('#EXTM3U'));
-  final variant = body
-      .split(RegExp(r'\r?\n'))
-      .map((line) => line.trim())
-      .firstWhere(
-        (line) => line.isNotEmpty && !line.startsWith('#'),
-        orElse: () => '',
-      );
-  expect(variant, isNotEmpty, reason: 'Empty HLS playlist');
-  if (body.contains('#EXTINF')) {
-    final segment = await dio.get<List<int>>(
-      uri.resolve(variant).toString(),
-      options: Options(
-        responseType: ResponseType.bytes,
-        headers: {'Range': 'bytes=0-2047'},
-      ),
-    );
-    expect(segment.statusCode, anyOf(200, 206));
-    expect(segment.data, isNotEmpty);
-    return;
-  }
-  final variantUrl = uri.resolve(variant).toString();
-  await _probeMedia(
-    StreamQuality(
-      width: stream.width,
-      height: stream.height,
-      url: variantUrl,
-      referer: stream.referer,
-      headers: stream.headers,
+// Some CDNs return the entire video even for a 2 KiB Range. Stop the stream
+// as soon as the first data arrives, keeping credentials and URLs out of logs.
+Future<void> _probePrefix(Dio dio, String url) async {
+  final response = await dio.get<ResponseBody>(
+    url,
+    options: Options(
+      responseType: ResponseType.stream,
+      headers: {'Range': 'bytes=0-2047'},
     ),
-    pageUrl,
-    depth: depth + 1,
   );
+  final code = response.statusCode;
+  if ((code != 200 && code != 206) || response.data == null) {
+    throw StateError('HTTP $code');
+  }
+  final type = response.headers.value('content-type')?.toLowerCase() ?? '';
+  final bytes = await response.data!.stream.firstWhere(
+    (data) => data.isNotEmpty,
+  );
+  final prefix = utf8
+      .decode(bytes.take(96).toList(), allowMalformed: true)
+      .trimLeft()
+      .toLowerCase();
+  if (type.contains('text/html') ||
+      type.contains('application/json') ||
+      prefix.startsWith('<html') ||
+      prefix.startsWith('<!doctype') ||
+      prefix.startsWith('{"') ||
+      prefix.startsWith('#extm3u')) {
+    throw StateError('not media data');
+  }
+}
+
+String _diagnostic(Object error) {
+  if (error is DioException) {
+    return '${error.type.name} ${error.response?.statusCode ?? ''}'.trim();
+  }
+  final text = error.toString();
+  if (text.contains('年龄验证')) return 'age verification';
+  if (text.contains('受限首页')) return 'restricted home';
+  if (text.contains('403')) return 'access denied';
+  if (error is StateError &&
+      RegExp(
+        r'^(HTTP \d{3}|invalid playlist|empty playlist|oversize playlist|not media data|no media address|empty feed)$',
+      ).hasMatch(error.message)) {
+    return error.message;
+  }
+  return error.runtimeType.toString();
 }

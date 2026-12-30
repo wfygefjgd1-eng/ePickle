@@ -4,23 +4,91 @@ import '../models/video_item.dart';
 /// Snapshots are window-capped around [FeedListSnapshot.index].
 class FeedListCache {
   FeedListCache._();
-  static final Map<String, FeedListSnapshot> _map = {};
+  static final _map = <String, (DateTime, FeedListSnapshot)>{};
+  static final _pending = <String, Future<List<VideoItem>>>{};
+  static const maxEntries = 24;
+  static const _lifetime = Duration(minutes: 10);
 
   /// Max items kept per tab snapshot (around current index).
   /// Reduced to 60 for mobile memory efficiency (was 100).
   static const maxItems = 60;
 
   /// Read the cached snapshot without removing it.
-  static FeedListSnapshot? take(String kind) => _map[kind];
+  static FeedListSnapshot? take(String kind) {
+    final entry = _map[kind];
+    if (entry == null) return null;
+    if (DateTime.now().difference(entry.$1) >= _lifetime) {
+      _map.remove(kind);
+      return null;
+    }
+    return entry.$2;
+  }
 
   static void put(String kind, FeedListSnapshot snap) {
     if (snap.items.isEmpty) return;
-    _map[kind] = snap.capped(maxItems);
+    _map.remove(kind);
+    _map[kind] = (DateTime.now(), snap.capped(maxItems));
+    while (_map.length > maxEntries) {
+      _map.remove(_map.keys.first);
+    }
   }
 
-  static void clear(String kind) => _map.remove(kind);
+  /// A tap during startup takes ownership of the pending list. Only the
+  /// original request may populate the cache, and only before such a tap.
+  static Future<List<VideoItem>> stageFirstPage(
+    String key,
+    Future<List<VideoItem>> Function() fetch, {
+    required bool Function() isCurrent,
+  }) async {
+    final existing = _pending[key];
+    if (existing != null) return existing;
+    final request = fetch();
+    _pending[key] = request;
+    try {
+      final items = await request;
+      if (identical(_pending[key], request) &&
+          isCurrent() &&
+          items.isNotEmpty) {
+        put(
+          key,
+          FeedListSnapshot(
+            items: items,
+            seen: {for (final item in items) item.viewkey},
+            index: 0,
+            sourcePage: 1,
+          ),
+        );
+      }
+      return items;
+    } finally {
+      if (identical(_pending[key], request)) _pending.remove(key);
+    }
+  }
 
-  static void clearAll() => _map.clear();
+  static Future<List<VideoItem>?> consumeFirstPage(String key) async {
+    final snapshot = take(key);
+    _map.remove(key);
+    final pending = _pending.remove(key);
+    if (snapshot?.sourcePage == 1) return snapshot!.items;
+    if (pending == null) return null;
+    try {
+      final result = await pending;
+      return result.isEmpty ? null : result;
+    } catch (_) {
+      // Warmup can use a shorter list of mirrors. Retry in the foreground.
+      return null;
+    }
+  }
+
+  static void clear(String kind) {
+    _map.remove(kind);
+    _pending.remove(kind);
+  }
+
+  static void clearAll() {
+    _map.clear();
+    _pending.clear();
+  }
 }
 
 class FeedListSnapshot {

@@ -15,8 +15,10 @@ class HgCoverLog {
     final ts = DateTime.now().toIso8601String().substring(11, 23);
     _lines.add('[$ts] $line');
     if (_lines.length > _limit) _lines.removeAt(0);
-    debugPrint('HGW $line');
+    if (kDebugMode) debugPrint('HGW $line');
   }
+
+  static void clear() => _lines.clear();
 
   static String dump() {
     final s = _lines.join('\n');

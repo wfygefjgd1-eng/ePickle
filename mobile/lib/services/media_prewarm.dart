@@ -45,6 +45,8 @@ class MediaPrewarm with WidgetsBindingObserver {
   static const int maxWarmPlayers = 2;
 
   static const _initTimeout = Duration(seconds: 8);
+  static const _idleLimit = Duration(minutes: 1);
+  Timer? _idleTimer;
 
   final List<_WarmEntry> _entries = [];
 
@@ -70,7 +72,7 @@ class MediaPrewarm with WidgetsBindingObserver {
     if (on) {
       _appInForeground =
           WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed ||
-              WidgetsBinding.instance.lifecycleState == null;
+          WidgetsBinding.instance.lifecycleState == null;
       WidgetsBinding.instance.addObserver(this);
     } else {
       WidgetsBinding.instance.removeObserver(this);
@@ -94,12 +96,20 @@ class MediaPrewarm with WidgetsBindingObserver {
     final stream =
         PlaybackHelpers.pickStream(detail, qualityCap) ?? detail.bestStream;
     if (stream == null || stream.url.isEmpty) return;
+    final uri = Uri.tryParse(stream.url);
+    if (uri == null ||
+        !uri.hasAuthority ||
+        (uri.scheme != 'http' && uri.scheme != 'https')) {
+      return;
+    }
     if (_entries.any((e) => e.streamUrl == stream.url)) return;
+    if (_entries.length + _warmingUrls.length >= maxWarmPlayers) return;
     if (!_warmingUrls.add(stream.url)) return;
     final generation = _generation;
+    VideoPlayerController? owned;
     try {
       final player = VideoPlayerController.networkUrl(
-        Uri.parse(stream.url),
+        uri,
         // Must mirror the screens' _createNetworkPlayer header stack exactly:
         // the adopted controller replays with these headers.
         httpHeaders: {
@@ -113,66 +123,43 @@ class MediaPrewarm with WidgetsBindingObserver {
           ),
           ...stream.headers,
         },
-      videoPlayerOptions: VideoPlayerOptions(mixWithOthers: false),
-    );
-    // 登记进全局「单一发声」表：预热槽若因平台异常漏掉下面的 pause，
-    // enforceSolo 会在下一次任何 play() 前把它压停。
-    PlaybackSolo.track(player);
-    try {
-        await player.initialize().timeout(_initTimeout);
-      } catch (_) {
-        await _dispose(player);
+        videoPlayerOptions: VideoPlayerOptions(mixWithOthers: false),
+      );
+      owned = player;
+      PlaybackSolo.track(player);
+      await player.initialize().timeout(_initTimeout);
+      bool outdated() =>
+          !_enabled || !_appInForeground || generation != _generation;
+      if (outdated() ||
+          PlaybackHelpers.isLikelyPreview(
+            player,
+            detail,
+            siteId: site.id,
+            isLive: site.kind == SiteKind.live,
+          )) {
         return;
       }
-      if (PlaybackHelpers.isLikelyPreview(
-        player,
-        detail,
-        siteId: site.id,
-        isLive: site.kind == SiteKind.live,
-      )) {
-        // A teaser clip would poison the first play — drop it.
-        await _dispose(player);
-        return;
-      }
-      if (!_enabled ||
-          !_appInForeground ||
-          generation != _generation ||
-          _entries.any((e) => e.streamUrl == stream.url)) {
-        await _dispose(player);
-        return;
-      }
-      // 静音与暂停各自独立兜底：合在一个 try 里时，pause 一旦抛（平台异常
-      // 被吞），setVolume 被跳过，一个带声、可播的控制器被入库长期闲置。
-      try {
-        await player.pause();
-      } catch (_) {}
-      try {
-        await player.setVolume(0);
-      } catch (_) {}
-      // LRU: make room before parking the new decoder.
-      while (_entries.length >= maxWarmPlayers) {
-        final oldest = _entries.removeAt(0);
-        await _dispose(oldest.controller);
-      }
-      // 淘汰循环里有 await：间隙中 take() 可能已递增 generation，或同一条流
-      // 已从别的路径入库（入口查重时它还不在 _entries）。入库前在无 await
-      // 位置做最后一次身份复查，避免产生同一条流的第二个暂停态僵尸解码器。
-      if (!_enabled ||
-          !_appInForeground ||
-          generation != _generation ||
-          _entries.any((e) => e.streamUrl == stream.url)) {
-        await _dispose(player);
-        return;
-      }
-      _entries.add(_WarmEntry(
-        itemUrl: item.url,
-        streamUrl: stream.url,
-        controller: player,
-      ));
+      // Do not park a controller that failed to pause or mute.
+      await player.pause();
+      await player.setVolume(0);
+      if (outdated()) return;
+      _entries.add(
+        _WarmEntry(
+          itemUrl: item.url,
+          streamUrl: stream.url,
+          controller: player,
+        ),
+      );
+      owned = null;
+      _idleTimer?.cancel();
+      _idleTimer = Timer(_idleLimit, () => disposeAll('预热超时'));
+    } catch (_) {
+      // A broken or unsupported preview falls back to normal playback.
     } finally {
       // 入库与否都交还身份占位：入库后的查重由 _entries 负责；被收编/
       // 淘汰/清空后，同一条流还要能再次预热。
       _warmingUrls.remove(stream.url);
+      if (owned != null) await _dispose(owned);
     }
   }
 
@@ -193,12 +180,8 @@ class MediaPrewarm with WidgetsBindingObserver {
             (e) => e.itemUrl == itemUrl && e.streamUrl == streamUrl,
           );
     if (idx < 0) {
-      // Same item, different stream: the warm entry can never be adopted.
-      final dead = _entries.where((e) => e.itemUrl == itemUrl).toList();
-      for (final e in dead) {
-        _entries.remove(e);
-        unawaited(_dispose(e.controller));
-      }
+      // The active feed needs the decoder budget even on a cache miss.
+      disposeAll('已进入其他视频');
       return null;
     }
     final controller = _entries.removeAt(idx).controller;
@@ -208,6 +191,8 @@ class MediaPrewarm with WidgetsBindingObserver {
 
   /// Release every warm decoder (toggle off / app backgrounded / adopted).
   void disposeAll(String reason) {
+    _idleTimer?.cancel();
+    _idleTimer = null;
     _generation++;
     if (_entries.isEmpty) return;
     assert(() {

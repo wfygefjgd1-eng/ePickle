@@ -218,6 +218,55 @@ void main() {
     },
   );
 
+  testWidgets('a new query retires queued work before it reaches the network', (
+    t,
+  ) async {
+    final api = _Search();
+    final pending = Completer<List<VideoItem>>();
+    api.response = (r) async =>
+        r.$2 == 'coast' ? pending.future : _items(r.$1, r.$2, count: 2);
+    await _start(t, api, sites: 14);
+    expect(api.requests, hasLength(6));
+    await t.enterText(_input, 'sunrise');
+    await t.testTextInput.receiveAction(TextInputAction.search);
+    await t.pumpAndSettle();
+    expect(api.requests.where((r) => r.$2 == 'sunrise'), hasLength(14));
+    pending.complete(_items('s0', 'old'));
+    await t.pumpAndSettle();
+    expect(api.requests.where((r) => r.$2 == 'coast'), hasLength(6));
+    expect(find.text('s0 sunrise 0'), findsOneWidget);
+    expect(find.text('s0 old 0'), findsNothing);
+  });
+
+  testWidgets(
+    'player joins an in-flight grid page and receives its full delta',
+    (t) async {
+      final api = _Search();
+      final routes = _Routes();
+      final second = Completer<List<VideoItem>>();
+      api.response = (r) async =>
+          r.$3 == 1 ? _items(r.$1, r.$2, count: 2) : second.future;
+      await _start(t, api, routes: routes);
+      await t.pumpAndSettle();
+      await _tap(t, _key('search_group_s0'));
+      await t.tap(find.text('加载更多'));
+      await t.pump();
+      await t.tap(find.text('s0 coast 0'));
+      final player =
+          routes.last.builder(t.element(find.byType(SearchScreen)))
+              as SearchFeedScreen;
+      final next = player.onLoadMore!();
+      second.complete(_items('s0', 'more', count: 3));
+      expect((await next).map((i) => i.title), [
+        's0 more 0',
+        's0 more 1',
+        's0 more 2',
+      ]);
+      expect(api.requests.where((r) => r.$3 == 2), hasLength(1));
+      await t.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
   testWidgets('live results show a badge and open only the matching rooms', (
     t,
   ) async {

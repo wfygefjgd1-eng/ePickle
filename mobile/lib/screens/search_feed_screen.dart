@@ -26,6 +26,7 @@ import '../services/feed_detail_cache.dart';
 import '../services/player_chrome.dart';
 import '../services/source_catalog.dart';
 import '../services/watch_history.dart';
+import '../utils/request_scope.dart';
 import '../utils/http_headers.dart';
 import '../utils/playback_helpers.dart';
 import '../widgets/video_like_button.dart';
@@ -200,6 +201,7 @@ class _SearchFeedScreenState extends State<SearchFeedScreen>
   /// 播放会话是否处于活跃期（startPlaying 置位，路由压栈/停止/压后台
   /// 复位）。前台 resumed 事件据此判断是否需要重新拉起播放——不在活跃期
   /// （例如用户已返回列表页）时，后台 resumed 不应自行起播。
+  var _requests = RequestScope();
   bool _active = true;
   PageRoute<dynamic>? _route;
 
@@ -528,6 +530,7 @@ class _SearchFeedScreenState extends State<SearchFeedScreen>
   }
 
   void stopPlaybackImmediately() {
+    _resetRequests();
     _watchSession.leaving();
     _active = false;
     _appInForeground = false;
@@ -706,16 +709,20 @@ class _SearchFeedScreenState extends State<SearchFeedScreen>
     }
   }
 
+  // The provider instances also serve the search page underneath us.
+  // Retire only this route, including multistep requests still resolving.
+  void _resetRequests() {
+    final old = _requests;
+    _requests = RequestScope();
+    old.cancel('player paused');
+  }
+
   void _cancelBackgroundWork() {
     _progressTimer?.cancel();
     _progressTimer = null;
     _retryTimer?.cancel();
     _retryTimer = null;
-    context.read<PhubApi>().cancelRequests('app backgrounded');
-    context.read<XvideosApi>().cancelRequests('app backgrounded');
-    context.read<MitaoApi>().cancelRequests('app backgrounded');
-    context.read<HuangGuoApi>().cancelRequests('app backgrounded');
-    context.read<GenericSiteApi>().cancelRequests('app backgrounded');
+    _resetRequests();
     _disposeInitializingPlayersSync();
     _disposePreloadSync();
   }
@@ -811,7 +818,10 @@ class _SearchFeedScreenState extends State<SearchFeedScreen>
     }
   }
 
-  Future<VideoDetail> _fetchDetail(String url, {VideoItem? item}) {
+  Future<VideoDetail> _fetchDetail(String url, {VideoItem? item}) =>
+      _requests.run(() => _fetchDetailForRoute(url, item: item));
+
+  Future<VideoDetail> _fetchDetailForRoute(String url, {VideoItem? item}) {
     switch (widget.source) {
       case SearchSource.x:
         return context.read<XvideosApi>().getVideoDetail(url);
@@ -979,7 +989,7 @@ class _SearchFeedScreenState extends State<SearchFeedScreen>
     try {
       await _playIndexInner(index, resumeFrom: resumeFrom);
     } catch (e) {
-      debugPrint('ePickle search _playIndex error: $e');
+      if (kDebugMode) debugPrint('GaN search playback: ${e.runtimeType}');
       if (mounted) {
         try {
           setState(() => _pageLoading = false);
@@ -1117,7 +1127,7 @@ class _SearchFeedScreenState extends State<SearchFeedScreen>
       );
       setState(() {
         _pageLoading = false;
-        _titleText = preloadDetail?.title ?? item.title;
+        _titleText = SavedVideo.playbackTitle(item, preloadDetail?.title);
         _totalTime.value = PlaybackHelpers.fmtDuration(dur);
       });
       // A fresh decoder starts at 0:00 as far as the platform is concerned.
@@ -1172,10 +1182,7 @@ class _SearchFeedScreenState extends State<SearchFeedScreen>
       _recordPlaying();
       _startTimer();
       WakelockPlus.enable();
-      if (preloadDetail != null) {
-        // ignore: unawaited_futures
-        _translateTitleOnly(preloadDetail.title);
-      }
+      unawaited(_translateTitleOnly(_titleText));
       if (mounted) setState(() {});
 
       // If slot 0 was consumed, shift any slot already holding index+1 into
@@ -1290,7 +1297,7 @@ class _SearchFeedScreenState extends State<SearchFeedScreen>
       if (page.startsWith('http')) {
         await _playInAppBrowser(
           page,
-          title: detail.title.isNotEmpty ? detail.title : item.title,
+          title: SavedVideo.playbackTitle(item, detail.title),
         );
         return;
       }
@@ -1383,7 +1390,7 @@ class _SearchFeedScreenState extends State<SearchFeedScreen>
         if (page.startsWith('http')) {
           await _playInAppBrowser(
             page,
-            title: detail.title.isNotEmpty ? detail.title : item.title,
+            title: SavedVideo.playbackTitle(item, detail.title),
           );
           return;
         }
@@ -1431,7 +1438,7 @@ class _SearchFeedScreenState extends State<SearchFeedScreen>
     );
     setState(() {
       _pageLoading = false;
-      _titleText = detail.title;
+      _titleText = SavedVideo.playbackTitle(item, detail.title);
       _totalTime.value = PlaybackHelpers.fmtDuration(effDur);
     });
     if (resume != null) {
@@ -1481,8 +1488,7 @@ class _SearchFeedScreenState extends State<SearchFeedScreen>
     _recordPlaying();
     _startTimer();
     WakelockPlus.enable();
-    // ignore: unawaited_futures
-    _translateTitleOnly(detail.title);
+    unawaited(_translateTitleOnly(_titleText));
     if (mounted) setState(() {});
 
     // Clean up old detail cache to prevent memory growth
@@ -1496,10 +1502,7 @@ class _SearchFeedScreenState extends State<SearchFeedScreen>
     // 翻译是一次网络往返，期间用户可能已滑到下一条：seq 已变或标题栏已
     // 换成别的标题时，不能把旧标题的译文盖上去。
     final seq = _seq;
-    if (!Translator.needsTranslation(title)) {
-      if (mounted && seq == _seq) setState(() => _titleText = title);
-      return;
-    }
+    if (!Translator.needsTranslation(title)) return;
     try {
       final zh = await context.read<Translator>().enToZh(title);
       if (!mounted || zh.isEmpty || seq != _seq) return;
@@ -1548,7 +1551,13 @@ class _SearchFeedScreenState extends State<SearchFeedScreen>
       return Future.value(prewarmed);
     }
     late final Future<VideoDetail> future;
-    future = _fetchDetail(url, item: item)
+    future = (item.episode != null || item.directUrl != null
+        ? _fetchDetail(url, item: item)
+        : FeedDetailCache.resolve(
+            url,
+            () => _fetchDetail(url, item: item),
+            isCurrent: () => mounted && identical(_inflightDetails[index], future),
+          ))
         .then((detail) {
           if (mounted &&
               identical(_inflightDetails[index], future) &&
@@ -2274,13 +2283,6 @@ class _SearchFeedScreenState extends State<SearchFeedScreen>
       canPop: _allowPop || defaultTargetPlatform == TargetPlatform.iOS,
       onPopInvokedWithResult: (didPop, _) {
         if (didPop) {
-          // 页面此刻正在退出、context 仍有效：取消在途的列表/详情请求
-          // （退后台路径的 _cancelBackgroundWork 已做，退出路径此前没有）。
-          context.read<PhubApi>().cancelRequests('feed disposed');
-          context.read<XvideosApi>().cancelRequests('feed disposed');
-          context.read<MitaoApi>().cancelRequests('feed disposed');
-          context.read<HuangGuoApi>().cancelRequests('feed disposed');
-          context.read<GenericSiteApi>().cancelRequests('feed disposed');
           stopPlaybackImmediately();
           return;
         }

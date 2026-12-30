@@ -1,5 +1,5 @@
 import 'package:video_player_media_kit/video_player_media_kit.dart';
-import 'dart:async' show Timer;
+import 'dart:async' show Timer, TimeoutException;
 import 'dart:io' show Platform;
 
 import 'package:flutter/material.dart';
@@ -11,11 +11,16 @@ import 'services/cache_manager.dart';
 import 'services/layout_settings.dart';
 import 'services/launch_reset.dart';
 import 'services/mirror_ranker.dart';
-import 'services/source_catalog.dart';
 import 'services/watch_history.dart';
 import 'utils/http_client.dart';
 
-Future<void> main() async {
+Future<void>? _starting;
+
+Future<void> main() => _starting ??= _start().whenComplete(() {
+  _starting = null;
+});
+
+Future<void> _start() async {
   WidgetsFlutterBinding.ensureInitialized();
 
   // Smoother scrolling on high-refresh displays (paired with native mode pick).
@@ -28,7 +33,9 @@ Future<void> main() async {
   if (Platform.isAndroid || Platform.isIOS) {
     try {
       reset = await LaunchReset.prepare();
-    } catch (_) {
+    } catch (error) {
+      final needsChoice = error is InvalidLaunchChoice;
+      var retrying = false;
       runApp(
         MaterialApp(
           home: Scaffold(
@@ -36,8 +43,45 @@ Future<void> main() async {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  const Text('重置未完成，请检查存储空间后重试'),
-                  FilledButton(onPressed: main, child: const Text('重新尝试')),
+                  Text(
+                    needsChoice
+                        ? '无法读取冷启动设置。可先保留数据，进入后重新选择。'
+                        : error is TimeoutException
+                        ? '清理仍在进行，请稍后重试或重新启动应用'
+                        : '重置未完成，请检查存储空间后重试',
+                    textAlign: TextAlign.center,
+                  ),
+                  StatefulBuilder(
+                    builder: (context, update) => FilledButton(
+                      onPressed: retrying
+                          ? null
+                          : () async {
+                              if (retrying) return;
+                              update(() => retrying = true);
+                              if (needsChoice) {
+                                try {
+                                  await LaunchReset.save(false);
+                                } catch (_) {
+                                  if (context.mounted) {
+                                    update(() => retrying = false);
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      const SnackBar(content: Text('保存失败，请重试')),
+                                    );
+                                  }
+                                  return;
+                                }
+                              }
+                              await main();
+                            },
+                      child: Text(
+                        retrying
+                            ? '正在重试…'
+                            : needsChoice
+                            ? '保留数据并打开'
+                            : '重新尝试',
+                      ),
+                    ),
+                  ),
                 ],
               ),
             ),
@@ -58,6 +102,7 @@ Future<void> main() async {
     AppHttpClient.refreshSystemProxy(),
     settings.load(),
     layout.load(),
+    MirrorRanker.instance.load(),
   ]);
 
   if (Platform.isWindows) {
@@ -74,24 +119,26 @@ Future<void> main() async {
   // on the first frame (a callback added after runApp races the warm-up frame).
   WidgetsBinding.instance.addPostFrameCallback((_) {
     // ignore: unawaited_futures
-    if (!reset) CacheManager.clearOnLaunch();
-    // Probe every site's mirrors in the background so the first real request
-    // of each card already knows the fastest domain (30-min TTL, failures
-    // refresh immediately). Covers all ready catalog sites + user customs.
-    //
-    // Starts 800ms after the first frame. The probe queue is trimmed per run
-    // (best mirror + unknown/failing backups, ≤3 per site) so it no longer
-    // crawls through every catalog domain; the home-page prewarm wave starts
-    // at ~600ms — DURING detection — so the two light waves share the pipe
-    // and the first card is warm by the time the user picks it. The home
-    // badge (MirrorRanker.probing) shows progress while probing runs.
+    if (reset) {
+      CacheManager.markCleared();
+    } else {
+      CacheManager.clearOnLaunch();
+    }
+    // Only probe cards the user has enabled. Re-check before each queued
+    // request in case visibility or the app lifecycle changed meanwhile.
     Timer(const Duration(milliseconds: 800), () {
-      final allSites = <SiteDef>[
-        ...SourceCatalog.all.where((s) => s.ready),
-        ...layout.customSites.map((c) => c.site),
-      ];
-      // ignore: unawaited_futures
-      MirrorRanker.instance.warmup(sites: allSites);
+      bool foreground() {
+        final state = WidgetsBinding.instance.lifecycleState;
+        return !history.wiping &&
+            (state == null || state == AppLifecycleState.resumed);
+      }
+
+      if (!foreground()) return;
+      MirrorRanker.instance.warmup(
+        sites: layout.visibleSites,
+        shouldProbe: (id) =>
+            foreground() && layout.visibleSites.any((site) => site.id == id),
+      );
     });
   });
 

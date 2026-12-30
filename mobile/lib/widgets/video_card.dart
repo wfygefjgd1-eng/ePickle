@@ -8,6 +8,7 @@ import 'package:provider/provider.dart';
 import '../models/video_item.dart';
 import '../services/app_settings.dart';
 import '../services/appearance.dart';
+import '../services/translator.dart';
 import '../utils/http_headers.dart';
 
 class VideoCard extends StatefulWidget {
@@ -17,9 +18,10 @@ class VideoCard extends StatefulWidget {
   final bool live;
   final Widget Function(VideoItem)? coverBuilder;
   final bool portrait;
+  final bool translateTitle;
 
   /// Optional lazy duration resolver for sites whose list HTML has no
-  /// duration badge (currently fangsung). Called when [item.duration] is '-'.
+  /// duration badge. Called when [item.duration] is '-'.
   final Future<String?> Function(VideoItem item)? resolveDuration;
 
   const VideoCard({
@@ -31,6 +33,7 @@ class VideoCard extends StatefulWidget {
     this.live = false,
     this.coverBuilder,
     this.portrait = false,
+    this.translateTitle = false,
   });
 
   @override
@@ -38,6 +41,36 @@ class VideoCard extends StatefulWidget {
 }
 
 class _VideoCardState extends State<VideoCard> {
+  String? _translatedTitle;
+
+  Future<void> _translateVisibleTitle() async {
+    final item = widget.item;
+    if (!widget.translateTitle ||
+        widget.live ||
+        !Translator.needsTranslation(item.title)) {
+      return;
+    }
+    final translator = context.read<Translator?>();
+    if (translator == null) return;
+    bool current() =>
+        mounted &&
+        widget.translateTitle &&
+        !widget.live &&
+        widget.item.url == item.url &&
+        widget.item.title == item.title;
+    try {
+      final value = await translator.visibleTitleToZh(
+        item.title,
+        isCurrent: current,
+      );
+      if (current() && value.isNotEmpty && value != item.title) {
+        setState(() => _translatedTitle = value);
+      }
+    } catch (_) {
+      // A missing translation leaves the original title on this card.
+    }
+  }
+
   String? _resolvedDuration;
   Object? _durationRequest;
 
@@ -45,11 +78,19 @@ class _VideoCardState extends State<VideoCard> {
   void initState() {
     super.initState();
     _maybeResolveDuration();
+    unawaited(_translateVisibleTitle());
   }
 
   @override
   void didUpdateWidget(covariant VideoCard oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.item.url != widget.item.url ||
+        oldWidget.item.title != widget.item.title ||
+        oldWidget.live != widget.live ||
+        oldWidget.translateTitle != widget.translateTitle) {
+      _translatedTitle = null;
+      unawaited(_translateVisibleTitle());
+    }
     if (oldWidget.item.url != widget.item.url ||
         oldWidget.item.duration != widget.item.duration ||
         (oldWidget.resolveDuration == null) !=
@@ -91,7 +132,7 @@ class _VideoCardState extends State<VideoCard> {
     final grid = widget.layout == VideoLayout.grid;
     final old = widget.layout == VideoLayout.original;
     final title = Text(
-      item.title,
+      _translatedTitle ?? item.title,
       maxLines: grid ? 2 : 3,
       overflow: TextOverflow.ellipsis,
       style: TextStyle(
@@ -252,6 +293,7 @@ class VideoResults extends StatefulWidget {
     this.live = false,
     this.coverBuilder,
     this.portrait = false,
+    this.translateTitle = false,
     this.resolveDuration,
     this.bottomPadding = 12,
   });
@@ -266,6 +308,7 @@ class VideoResults extends StatefulWidget {
   final bool live;
   final Widget Function(VideoItem)? coverBuilder;
   final bool portrait;
+  final bool translateTitle;
   final Future<String?> Function(VideoItem)? resolveDuration;
   final double bottomPadding;
 
@@ -316,6 +359,7 @@ class _VideoResultsState extends State<VideoResults> {
       live: widget.live,
       coverBuilder: widget.coverBuilder,
       portrait: widget.portrait,
+      translateTitle: widget.translateTitle,
       onTap: () => widget.onOpen(i),
       resolveDuration: widget.resolveDuration,
     );

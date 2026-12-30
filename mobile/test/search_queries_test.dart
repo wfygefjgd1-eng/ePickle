@@ -29,6 +29,11 @@ class _Layout extends LayoutSettings {
   ];
 }
 
+class _KvsLayout extends _Layout {
+  @override
+  List<SiteDef> get enabledVideoSites => [SourceCatalog.ro85];
+}
+
 class _Translator extends Fake implements Translator {
   final translation = Completer<String>();
   @override
@@ -114,6 +119,26 @@ class _DramaQueries extends Fake with _TrackedQueries implements HuangGuoApi {}
 
 void main() {
   testWidgets(
+    '85RO uses its exact category term without waiting for translation',
+    (t) async {
+      final api = _Generic();
+      await t.pumpWidget(
+        MultiProvider(
+          providers: [
+            ChangeNotifierProvider<LayoutSettings>(create: (_) => _KvsLayout()),
+            ChangeNotifierProvider(create: (_) => AppSettings()),
+            Provider<Translator>.value(value: _Translator()),
+            Provider<GenericSiteApi>.value(value: api),
+          ],
+          child: const MaterialApp(home: SearchScreen(initialQuery: '日本')),
+        ),
+      );
+      await t.pumpAndSettle();
+      expect(api.requests, [('ro85', 'japanese', 1)]);
+    },
+  );
+
+  testWidgets(
     'every enabled built-in and custom provider gets one appropriately localized query',
     (t) async {
       SharedPreferences.setMockInitialValues({});
@@ -166,7 +191,6 @@ void main() {
                 [
                       'md91',
                       'qinav',
-                      'ro85',
                       'papalah',
                       'fangsung',
                     ].contains(site.parserId ?? site.id)

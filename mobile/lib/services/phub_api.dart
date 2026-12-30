@@ -7,6 +7,7 @@ import 'package:html/dom.dart';
 import 'package:html/parser.dart' as html_parser;
 
 import '../models/video_item.dart';
+import '../utils/request_scope.dart';
 import '../utils/http_client.dart';
 import '../utils/http_headers.dart';
 import 'mirror_ranker.dart';
@@ -22,7 +23,7 @@ class PhubApi {
   static const _singleRequestTimeout = Duration(seconds: 10);
   static const _primaryHost = 'https://www.pornhub.com';
   PhubApi({Dio? dio, CancelToken? cancelToken})
-      : _cancelToken = cancelToken ?? CancelToken(),
+      : _requests = RequestScope(parent: cancelToken),
         _dio = dio ??
             AppHttpClient.create(
               headers: {
@@ -35,7 +36,6 @@ class PhubApi {
     _dio.interceptors.add(
       InterceptorsWrapper(
         onRequest: (options, handler) {
-          options.cancelToken ??= _cancelToken;
           // Every hardcoded www.pornhub.com URL is transparently rerouted to
           // the fastest-ranked mirror (feed/search/thumbnail/detail all pass
           // through here). No-op when www is still the best.
@@ -82,18 +82,14 @@ class PhubApi {
     return '$base${uri.path}$query';
   }
 
-  /// Swap in a fresh cancel token, then cancel the old one. New requests
-  /// read [_cancelToken] after the swap (so they are never cancelled by this
-  /// call) while in-flight ones hold the old token and abort.
   void cancelRequests([String reason = 'cancelled']) {
-    final old = _cancelToken;
-    final next = CancelToken();
-    _cancelToken = next;
-    if (!old.isCancelled) old.cancel(reason);
+    final previous = _requests;
+    _requests = RequestScope();
+    previous.cancel(reason);
   }
 
   final Dio _dio;
-  CancelToken _cancelToken;
+  RequestScope _requests;
   final Map<String, String> _cookies = {
     'accessAgeDisclaimerPH': '1',
     'accessAgeDisclaimerUK': '1',
@@ -208,6 +204,13 @@ class PhubApi {
     }
   }
 
+  // Some networks return a restricted home page with a shelf of preview
+  // recommendations, HTTP 200 and a canonical link to the home page.
+  static final _ageShell = RegExp(
+    r'''<body\b[^>]*\bclass\s*=\s*["'][^"']*\b(?:blurredAVModal|sfw-page)\b''',
+    caseSensitive: false,
+  );
+
   Future<String> _getHtml(String url, {bool endOn404 = false}) async {
     // 手动换域名：发往 PH 家域名的请求先改写到用户钉住的域名。未钉域名时
     // rewritten 与 url 相同，以下行为完全不变。
@@ -258,6 +261,10 @@ class PhubApi {
         );
         continue;
       }
+      if (_ageShell.hasMatch(html) &&
+          (html.contains('singleFeedSection') || html.contains('blurredAVModal'))) {
+        throw _RestrictedHome();
+      }
       // HTTP 200 can be a temporary verification page. Don't mark the mirror
       // healthy, retry across domains or treat this as the end of pagination.
       if (html.length < 8192 &&
@@ -287,17 +294,8 @@ class PhubApi {
   /// Single-mirror fetch with a 10s budget; on timeout it cancels the
   /// underlying request AND flags the proxy cache suspect (it may be stale).
   Future<String> _getHtmlOnce(String url, {required bool endOn404}) async {
-    final token = CancelToken();
-    // Cascade the instance-level cancel (page exit / tab switch) into this
-    // per-request token.
-    if (_cancelToken.isCancelled) {
-      token.cancel();
-    } else {
-      // ignore: discarded_futures
-      _cancelToken.whenCancel.then((_) {
-        if (!token.isCancelled) token.cancel();
-      });
-    }
+    final requests = _requests;
+    final token = requests.acquire();
     final Response<String> res;
     try {
       res = await _dio.get<String>(url, cancelToken: token).timeout(
@@ -313,6 +311,8 @@ class PhubApi {
         AppHttpClient.markProxySuspect();
       }
       rethrow;
+    } finally {
+      requests.release(token);
     }
     final status = res.statusCode ?? 0;
     if (status == 401 || status == 403) {
@@ -460,6 +460,8 @@ class PhubApi {
           batchUrls.map((u) async {
             try {
               return await _getHtml(u);
+            } on _RestrictedHome {
+              rethrow;
             } catch (e) {
               if (e is DioException && CancelToken.isCancel(e)) rethrow;
               failCount++;
@@ -956,4 +958,8 @@ class PhubApi {
     }
     return null;
   }
+}
+
+class _RestrictedHome extends ScrapeException {
+  _RestrictedHome() : super('Pornhub 返回受限首页，当前网络无法获取实际内容');
 }

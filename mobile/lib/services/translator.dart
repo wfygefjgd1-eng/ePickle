@@ -31,32 +31,37 @@ class Translator {
   Future<void>? _persisting;
   bool _persistQueued = false;
   bool _wiping = false;
-  final _cancel = CancelToken();
-  final _savedQueue = Queue<Completer<void>>();
-  int _activeSaved = 0;
+  final _activeRequests = <CancelToken>{};
+  final _titleQueue = Queue<Completer<void>>();
+  int _activeTitles = 0;
 
-  /// Unbounded likes may span thousands of titles. Only translate rows
-  /// still needed as the user scrolls, without queuing a whole library.
   Future<String> savedTitleToZh(
+    String title, {
+    required bool Function() isCurrent,
+  }) => visibleTitleToZh(title, isCurrent: isCurrent);
+
+  /// Directory and saved rows share five workers. Do not translate rows
+  /// scrolled offscreen while waiting for a slot.
+  Future<String> visibleTitleToZh(
     String title, {
     required bool Function() isCurrent,
   }) async {
     if (_wiping || !needsTranslation(title)) return title;
-    if (_activeSaved >= 5) {
+    if (_activeTitles >= 5) {
       final slot = Completer<void>();
-      _savedQueue.addLast(slot);
+      _titleQueue.addLast(slot);
       await slot.future;
     } else {
-      _activeSaved++;
+      _activeTitles++;
     }
     try {
       if (_wiping || !isCurrent()) return title;
       return await enToZh(title);
     } finally {
-      if (_savedQueue.isNotEmpty) {
-        _savedQueue.removeFirst().complete();
+      if (_titleQueue.isNotEmpty) {
+        _titleQueue.removeFirst().complete();
       } else {
-        _activeSaved--;
+        _activeTitles--;
       }
     }
   }
@@ -65,7 +70,10 @@ class Translator {
     _wiping = true;
     _persistTimer?.cancel();
     _persistQueued = false;
-    _cancel.cancel('privacy reset');
+    for (final token in _activeRequests.toList(growable: false)) {
+      if (!token.isCancelled) token.cancel('privacy reset');
+    }
+    _activeRequests.clear();
     _cache.clear();
     await _persisting;
   }
@@ -199,6 +207,8 @@ class Translator {
   }
 
   Future<String?> _fetch(String raw, String key, String from, String to) async {
+    final token = CancelToken();
+    _activeRequests.add(token);
     try {
       final encoded = Uri.encodeQueryComponent(
         raw.length > 4500 ? raw.substring(0, 4500) : raw,
@@ -212,7 +222,7 @@ class Translator {
       final res = await _dio.get(
         url,
         options: Options(responseType: ResponseType.json),
-        cancelToken: _cancel,
+        cancelToken: token,
       );
       dynamic data = res.data;
       if (data is String) {
@@ -247,6 +257,8 @@ class Translator {
       return result;
     } catch (_) {
       return null;
+    } finally {
+      _activeRequests.remove(token);
     }
   }
 

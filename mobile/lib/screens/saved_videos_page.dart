@@ -29,8 +29,9 @@ class _SavedVideosPageState extends State<SavedVideosPage> {
 
   @override
   Widget build(BuildContext context) {
-    final history = context.watch<WatchHistory>();
-    final entries = widget.likes ? history.likes : history.items;
+    final (ready, entries) = context.select(
+      (WatchHistory h) => (h.ready, widget.likes ? h.likes : h.items),
+    );
     final colors = Theme.of(context).colorScheme;
     return Scaffold(
       appBar: AppBar(
@@ -44,7 +45,7 @@ class _SavedVideosPageState extends State<SavedVideosPage> {
       ),
       body: SafeArea(
         top: false,
-        child: !history.ready
+        child: !ready
             ? const Center(child: CircularProgressIndicator.adaptive())
             : entries.isEmpty
             ? Center(

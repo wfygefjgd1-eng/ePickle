@@ -13,9 +13,9 @@ import '../services/mitao_api.dart';
 import '../services/phub_api.dart';
 import '../services/site_tag_feed.dart';
 import '../services/source_catalog.dart';
-import '../services/translator.dart';
 import '../services/xvideos_api.dart';
 import '../utils/playback_helpers.dart';
+import '../utils/request_scope.dart';
 import '../widgets/huangguo_cover.dart';
 import '../widgets/mirror_picker.dart';
 import '../widgets/site_logo.dart';
@@ -40,6 +40,9 @@ class _SiteTagDirectoryPageState extends State<SiteTagDirectoryPage> {
   Set<String> _seen = {};
   bool _loading = false;
   bool _loadingMore = false;
+  bool _moreFailed = false;
+  Future<void>? _nextPage;
+  var _requests = RequestScope();
   bool _hasMore = false;
   int _page = 0;
   int _generation = 0;
@@ -67,6 +70,8 @@ class _SiteTagDirectoryPageState extends State<SiteTagDirectoryPage> {
 
   @override
   void dispose() {
+    ++_generation;
+    _requests.cancel('directory closed');
     _scroll
       ..removeListener(_onScroll)
       ..dispose();
@@ -74,15 +79,23 @@ class _SiteTagDirectoryPageState extends State<SiteTagDirectoryPage> {
   }
 
   void _onScroll() {
-    if (!_scroll.hasClients || _scroll.position.extentAfter > 360) return;
+    if (_moreFailed ||
+        !_scroll.hasClients ||
+        _scroll.position.extentAfter > 360) {
+      return;
+    }
     _loadMore();
   }
 
   Future<void> _select(SiteTag tag) async {
     final api = context.read<GenericSiteApi>();
     final generation = ++_generation;
+    _requests.cancel('tag changed');
+    _requests = RequestScope();
+    _nextPage = null;
     setState(() {
       _selected = tag;
+      _moreFailed = false;
       _loading = true;
       _loadingMore = false;
       _hasMore = false;
@@ -93,15 +106,16 @@ class _SiteTagDirectoryPageState extends State<SiteTagDirectoryPage> {
     });
     try {
       final cacheKey = 'directory_${widget.site.id}_${tag.id}';
-      final cached = FeedListCache.take(cacheKey);
-      FeedListCache.clear(cacheKey);
-      final raw = cached?.sourcePage == 1
-          ? cached!.items
-          : await _fetchItems(api, tag, page: 1, exclude: const {});
+      final cached = await FeedListCache.consumeFirstPage(cacheKey);
+      if (!mounted || generation != _generation) return;
+      final raw =
+          cached ??
+          await _requests.run<Future<List<VideoItem>>>(
+            () => _fetchItems(api, tag, page: 1, exclude: const {}),
+          );
       if (!mounted || generation != _generation) return;
       setState(() {
-        _items.addAll(raw);
-        _seen.addAll(raw.map((item) => item.viewkey));
+        _items.addAll(raw.where((item) => _seen.add(item.viewkey)));
         _page = 1;
         _hasMore = raw.isNotEmpty;
         _loading = false;
@@ -117,9 +131,6 @@ class _SiteTagDirectoryPageState extends State<SiteTagDirectoryPage> {
         }
         _scroll.jumpTo(0);
       });
-      if (raw.isNotEmpty && widget.site.kind != SiteKind.live) {
-        unawaited(_translateRange(0, generation));
-      }
     } catch (e) {
       if (!mounted || generation != _generation) return;
       setState(() {
@@ -129,14 +140,28 @@ class _SiteTagDirectoryPageState extends State<SiteTagDirectoryPage> {
     }
   }
 
-  Future<void> _loadMore() async {
+  Future<void> _loadMore() {
+    final pending = _nextPage;
+    if (pending != null) return pending;
+    final generation = _generation;
+    return _nextPage = _appendPage().whenComplete(() {
+      if (generation == _generation) _nextPage = null;
+    });
+  }
+
+  Future<void> _appendPage() async {
     final tag = _selected;
     if (tag == null || _loading || _loadingMore || !_hasMore) return;
     final api = context.read<GenericSiteApi>();
     final generation = _generation;
-    setState(() => _loadingMore = true);
+    setState(() {
+      _loadingMore = true;
+      _moreFailed = false;
+    });
     try {
-      final raw = await _fetchItems(api, tag, page: _page + 1, exclude: _seen);
+      final raw = await _requests.run(
+        () => _fetchItems(api, tag, page: _page + 1, exclude: _seen),
+      );
       if (!mounted || generation != _generation) return;
       final addedStart = _items.length;
       setState(() {
@@ -145,48 +170,13 @@ class _SiteTagDirectoryPageState extends State<SiteTagDirectoryPage> {
         _hasMore = _items.length > addedStart;
         _loadingMore = false;
       });
-      if (_hasMore && widget.site.kind != SiteKind.live) {
-        unawaited(_translateRange(addedStart, generation));
-      }
     } catch (_) {
       if (!mounted || generation != _generation) return;
       setState(() {
         _loadingMore = false;
-        // Keep _hasMore: a transient error must NOT mislabel the end of the
-        // list — the next scroll simply retries.
+        _moreFailed = true;
       });
     }
-  }
-
-  Future<void> _translateRange(int start, int generation) async {
-    if (widget.site.kind == SiteKind.live) return;
-    if (start < 0 || start >= _items.length) return;
-    try {
-      // Collect by index instead of sublist(): every load-more re-translates
-      // the tail, so copying the tail per page would be O(n²).
-      final titles = <String>[
-        for (var i = start; i < _items.length; i++) _items[i].title,
-      ];
-      final translated = await context.read<Translator>().batchEnToZh(
-        titles,
-        isCurrent: () => mounted && generation == _generation,
-      );
-      if (!mounted || generation != _generation) return;
-      if (!translated.asMap().entries.any(
-        (entry) => entry.value.isNotEmpty && entry.value != titles[entry.key],
-      )) {
-        return;
-      }
-      setState(() {
-        for (var i = 0; i < translated.length; i++) {
-          final idx = start + i;
-          if (idx >= _items.length) break;
-          final zh = translated[i];
-          if (zh.isEmpty || zh == _items[idx].title) continue;
-          _items[idx] = _items[idx].copyWith(title: zh);
-        }
-      });
-    } catch (_) {}
   }
 
   Future<List<VideoItem>> _fetchItems(
@@ -202,11 +192,11 @@ class _SiteTagDirectoryPageState extends State<SiteTagDirectoryPage> {
     huangguo: context.read<HuangGuoApi>(),
   ).fetch(widget.site, tag, page: page, exclude: exclude);
 
-  /// fangsung 列表卡没有时长角标，卡片按需回查详情页 + HLS 清单。
   Future<String?> Function(VideoItem)? get _durationResolver {
-    if ((widget.site.parserId ?? widget.site.id) != 'fangsung') return null;
+    if (!GenericSiteApi.supportsFeedDuration(widget.site)) return null;
     final api = context.read<GenericSiteApi>();
-    return (item) => api.resolveFeedDuration(widget.site, item);
+    return (item) =>
+        _requests.run(() => api.resolveFeedDuration(widget.site, item));
   }
 
   Future<void> _chooseTag() async {
@@ -398,6 +388,7 @@ class _SiteTagDirectoryPageState extends State<SiteTagDirectoryPage> {
       coverBuilder: drama ? huangGuoCover : null,
       controller: _scroll,
       live: widget.site.kind == SiteKind.live,
+      translateTitle: widget.site.kind == SiteKind.video,
       onOpen: _openPlayer,
       bottomPadding: 18 + MediaQuery.viewPaddingOf(context).bottom,
       resolveDuration: _durationResolver,
@@ -406,6 +397,12 @@ class _SiteTagDirectoryPageState extends State<SiteTagDirectoryPage> {
         child: Center(
           child: _loadingMore
               ? const CircularProgressIndicator.adaptive()
+              : _moreFailed
+              ? TextButton.icon(
+                  onPressed: _loadMore,
+                  icon: const Icon(Icons.refresh_rounded, size: 18),
+                  label: const Text('重试加载'),
+                )
               : _hasMore
               ? TextButton(onPressed: _loadMore, child: const Text('加载更多'))
               : Text(
@@ -425,6 +422,8 @@ class _SiteTagDirectoryPageState extends State<SiteTagDirectoryPage> {
     _navLock = true;
     try {
       final items = List<VideoItem>.from(_items);
+      var delivered = items.length;
+      final generation = _generation;
       if (widget.site.kind == SiteKind.live) {
         await Navigator.of(context).push(
           MaterialPageRoute(
@@ -451,16 +450,16 @@ class _SiteTagDirectoryPageState extends State<SiteTagDirectoryPage> {
             // this the feed stops at the first page even though the directory
             // still has more pages to offer.
             onLoadMore: () async {
-              if (!mounted) return const <VideoItem>[];
-              // Route through _loadMore so the in-flight flag and generation
-              // guard stay authoritative. A parallel duplicate fetch would
-              // request the same page twice and race _hasMore.
-              final oldLength = _items.length;
-              await _loadMore();
-              if (!mounted) return const <VideoItem>[];
-              // _loadMore appends only; return the appended tail.
-              if (_items.length <= oldLength) return const <VideoItem>[];
-              return _items.sublist(oldLength);
+              if (!mounted || generation != _generation) return [];
+              if (_items.length <= delivered) await _loadMore();
+              if (!mounted ||
+                  generation != _generation ||
+                  _items.length <= delivered) {
+                return [];
+              }
+              final extra = _items.sublist(delivered);
+              delivered = _items.length;
+              return extra;
             },
           ),
         ),

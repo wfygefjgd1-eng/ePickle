@@ -142,10 +142,10 @@ extension _SiteSearch on GenericSiteApi {
       final base = mirror.replaceFirst(GenericSiteApi._reSlashEnd, '');
       final url = '$base/?module=tags&action=keyword';
       final origin = Uri.parse(url).origin;
-      final token = CancelToken();
+      final requests = _activeRequests;
+      final token = requests.acquire();
       final watch = Stopwatch()..start();
       final cookie = _cookieHeader(origin);
-      _activeRequests.add(token);
       try {
         final response = await _dio
             .post<String>(
@@ -207,11 +207,132 @@ extension _SiteSearch on GenericSiteApi {
         lastError = e;
         if (DateTime.now().isAfter(deadline)) break;
       } finally {
-        _activeRequests.remove(token);
+        requests.release(token);
       }
     }
     if (lastError != null) throw lastError;
     throw PhubException('QinAV 未配置可用的搜索地址');
+  }
+
+  static final _xhamsterDirectory = RegExp(
+    r'"(?:trendingVideoListProps|videoListProps)"\s*:\s*\{',
+  );
+
+  /// A category may render just five links while the page data contains
+  /// the full list. Do not include the separate short clips or suggestions.
+  List<VideoItem>? _xhamsterCards(
+    String body,
+    String base,
+    SiteDef site,
+    RegExp markerPattern,
+  ) {
+    for (final marker in markerPattern.allMatches(body)) {
+      final state = _jsonObjectAt(body, marker.end - 1);
+      final videos = state?['videoThumbProps'];
+      if (videos is! List) continue;
+      if (videos.isEmpty) return [];
+      final items = <VideoItem>[];
+      final seen = <String>{};
+      for (final video in videos.whereType<Map>()) {
+        final url = video['pageURL'];
+        final title = video['title'];
+        if (url is! String ||
+            title is! String ||
+            title.trim().isEmpty ||
+            !_looksLikeVideoPath(url, site) ||
+            !seen.add(url)) {
+          continue;
+        }
+        final seconds = int.tryParse('${video['duration']}') ?? 0;
+        final thumb = video['thumbURL'] ?? video['imageURL'];
+        items.add(
+          VideoItem(
+            url: _abs(base, url),
+            title: _cleanTitle(title),
+            duration: seconds > 0 ? _formatDurationLabel(seconds) : '-',
+            thumb: _normalizeThumbUrl(thumb is String ? thumb : null, base),
+          ),
+        );
+      }
+      if (items.isNotEmpty) return items;
+    }
+    return null;
+  }
+
+  /// The same card layout appears in category pages and search results.
+  /// Only read fields inside one card and its designated results container.
+  List<VideoItem> _gridCards(dom.Element root, String base, SiteDef site) {
+    final parser = site.parserId ?? site.id;
+    final selector = switch (parser) {
+      'xnxx' => '.thumb-block',
+      'ro85' => '.item',
+      'papalah' => '.col-md-3',
+      _ => '.col-xs-6',
+    };
+    final items = <VideoItem>[];
+    for (final card in root.querySelectorAll(selector)) {
+      final links = card
+          .querySelectorAll('a[href]')
+          .where((a) => _looksLikeVideoPath(a.attributes['href']!, site));
+      final link =
+          links.where((a) => a.attributes.containsKey('title')).firstOrNull ??
+          links.firstOrNull;
+      if (link == null) continue;
+      final image = card.querySelector('img');
+      final title =
+          [
+            link.attributes['title'],
+            card.querySelector('.video-title, .v-name, .title')?.text,
+            image?.attributes['alt'],
+            link.text,
+          ].whereType<String>().firstWhere(
+            (text) => text.trim().isNotEmpty,
+            orElse: () => '',
+          );
+      if (title.trim().length < 2 || _isJunkTitle(title)) continue;
+      final thumb =
+          image?.attributes['data-src'] ??
+          image?.attributes['data-original'] ??
+          image?.attributes['src'];
+      final meta =
+          card.querySelector(
+            '.metadata, .duration, .v-duration, .video-duration',
+          ) ??
+          card.querySelector('.thumb-icon');
+      // XNXX shows views like "14.4M" in the duration container.
+      meta?.querySelector('.right')?.remove();
+      final duration = _extractDurationLabel(meta?.text ?? '');
+      items.add(
+        VideoItem(
+          url: _abs(base, link.attributes['href']!),
+          title: _cleanTitle(title),
+          duration: duration ?? '-',
+          thumb: _normalizeThumbUrl(thumb, base),
+        ),
+      );
+    }
+    return items;
+  }
+
+  List<VideoItem>? _categoryCards(String body, String base, SiteDef site) {
+    switch (site.parserId ?? site.id) {
+      case 'xhamster':
+        return _xhamsterCards(body, base, site, _xhamsterDirectory);
+      case 'tnaflix':
+        // The first cover uses src, the others use data-src. The thumbnail
+        // and title links for a result are siblings inside the same column.
+        final grid = html_parser.parse(body).querySelector('.row.video-list');
+        return grid == null ? null : _gridCards(grid, base, site);
+      case 'ro85':
+        final root = html_parser
+            .parse(body)
+            .querySelector(r'[id^="list_videos_"][id$="_items"]');
+        // Six permanently repeated header links are not category results.
+        if (root == null) return [];
+        return _gridCards(root, base, site);
+      default:
+        return null;
+    }
   }
 
   static final _xhamsterResults = RegExp(r'"searchResult"\s*:\s*\{');
@@ -232,36 +353,8 @@ extension _SiteSearch on GenericSiteApi {
     if (_nothing.hasMatch(body)) return [];
     final match = SearchMatch(query);
     if (parser == 'xhamster') {
-      // Only a handful of thumbs are rendered eagerly. The rest are
-      // placeholders, but the search state includes every card's metadata.
-      for (final marker in _xhamsterResults.allMatches(body)) {
-        final state = _jsonObjectAt(body, marker.end - 1);
-        final videos = state?['videoThumbProps'];
-        if (videos is! List) continue;
-        if (videos.isEmpty) return [];
-        final items = <VideoItem>[];
-        for (final video in videos.whereType<Map>()) {
-          final url = video['pageURL'];
-          final title = video['title'];
-          if (url is! String ||
-              title is! String ||
-              title.trim().isEmpty ||
-              !_looksLikeVideoPath(url, site)) {
-            continue;
-          }
-          final seconds = int.tryParse('${video['duration']}') ?? 0;
-          final thumb = video['thumbURL'] ?? video['imageURL'];
-          items.add(
-            VideoItem(
-              url: _abs(base, url),
-              title: _cleanTitle(title),
-              duration: seconds > 0 ? _formatDurationLabel(seconds) : '-',
-              thumb: _normalizeThumbUrl(thumb is String ? thumb : null, base),
-            ),
-          );
-        }
-        if (items.isNotEmpty) return match.order(items, literalOnly: true);
-      }
+      final videos = _xhamsterCards(body, base, site, _xhamsterResults);
+      if (videos != null) return match.order(videos, literalOnly: true);
     }
 
     // Limit parsing to the provider's actual search region. Site headers,
@@ -288,49 +381,7 @@ extension _SiteSearch on GenericSiteApi {
             parser == 'ro85' ||
             parser == 'papalah' ||
             parser == 'tnaflix') {
-          final selector = switch (parser) {
-            'xnxx' => '.thumb-block',
-            'ro85' => '.item',
-            'papalah' => '.col-md-3',
-            _ => '.col-xs-6',
-          };
-          final items = <VideoItem>[];
-          for (final card in root.querySelectorAll(selector)) {
-            final links = card
-                .querySelectorAll('a[href]')
-                .where((a) => _looksLikeVideoPath(a.attributes['href']!, site));
-            final link =
-                links
-                    .where((a) => a.attributes.containsKey('title'))
-                    .firstOrNull ??
-                links.firstOrNull;
-            if (link == null) continue;
-            final image = card.querySelector('img');
-            final title =
-                link.attributes['title'] ??
-                card.querySelector('.video-title, .v-name, .title')?.text ??
-                image?.attributes['alt'] ??
-                link.text;
-            if (title.trim().length < 2 || _isJunkTitle(title)) continue;
-            final thumb =
-                image?.attributes['data-src'] ??
-                image?.attributes['data-original'] ??
-                image?.attributes['src'];
-            final meta = card.querySelector(
-              '.metadata, .duration, .v-duration, .thumb-icon',
-            );
-            // XNXX shows views like "14.4M" in the duration container.
-            meta?.querySelector('.right')?.remove();
-            final duration = _extractDurationLabel(meta?.text ?? '');
-            items.add(
-              VideoItem(
-                url: _abs(base, link.attributes['href']!),
-                title: _cleanTitle(title),
-                duration: duration ?? '-',
-                thumb: _normalizeThumbUrl(thumb, base),
-              ),
-            );
-          }
+          final items = _gridCards(root, base, site);
           if (items.isNotEmpty) {
             return match.order(
               items,

@@ -7,8 +7,10 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../services/feed_detail_cache.dart';
 import '../services/feed_list_cache.dart';
 import '../services/mirror_ranker.dart';
+import '../services/media_prewarm.dart';
 import '../services/translator.dart';
 import '../services/watch_history.dart';
+import 'hg_cover_log.dart';
 
 /// Native privacy wipe: clears WebView data, cookies, cache, prefs, keychain.
 class PrivacyWipe {
@@ -21,6 +23,7 @@ class PrivacyWipe {
     Translator? translator,
   }) async {
     if (history.wiping) return;
+    MediaPrewarm.instance.setEnabled(false);
     await Future.wait([
       history.wipeForExit(),
       if (translator != null) translator.stopForWipe(),
@@ -33,6 +36,7 @@ class PrivacyWipe {
     }
     // Both native wipes delete the full cache and DB directories. Do not
     // initialize a cache database here just to delete it again on exit.
+    HgCoverLog.clear();
     FeedDetailCache.clearAll();
     FeedListCache.clearAll();
     PaintingBinding.instance.imageCache

@@ -43,6 +43,25 @@ class SavedVideo {
   static final _han = RegExp(r'[\u4e00-\u9fff]');
   static bool hasChinese(String text) => _han.hasMatch(text);
 
+  static final _urlTitle = RegExp(
+    r'^(?:[a-z][a-z0-9+.-]*:)?//',
+    caseSensitive: false,
+  );
+
+  // Use the same title in the player, history and likes. A detail page may
+  // return the page URL, untranslated text, or just the name of a series.
+  static String playbackTitle(VideoItem item, String? detail) {
+    final label = detail?.trim() ?? '';
+    final original = item.title.trim();
+    final fallback = _urlTitle.hasMatch(original) ? '' : original;
+    if (label.isEmpty || _urlTitle.hasMatch(label)) return fallback;
+    if (fallback.isEmpty) return label;
+    if (item.episode != null || (hasChinese(fallback) && !hasChinese(label))) {
+      return fallback;
+    }
+    return label;
+  }
+
   SavedVideo withTitle(String title) =>
       SavedVideo._(item.copyWith(title: title), siteId, time);
 
@@ -144,19 +163,10 @@ class WatchSession {
     }
     _playing = true;
     _lastPlayed = SavedVideo.keyFor(item, siteId);
-    final label = title?.trim();
-    // Episode titles carry the number. A detail page sometimes returns the
-    // series name alone, or the page URL when it cannot find a title.
-    final useDetail =
-        label != null &&
-        label.isNotEmpty &&
-        !label.startsWith('https://') &&
-        !label.startsWith('http://') &&
-        (!SavedVideo.hasChinese(item.title) || SavedVideo.hasChinese(label)) &&
-        (item.episode == null || item.title.trim().isEmpty);
+    final label = SavedVideo.playbackTitle(item, title);
     unawaited(
       _history.record(
-        useDetail ? item.copyWith(title: label) : item,
+        label == item.title ? item : item.copyWith(title: label),
         siteId: siteId,
         owner: _owner,
       ),
@@ -204,9 +214,14 @@ class WatchHistory extends ChangeNotifier {
   bool _wiping = false;
   bool get ready => _ready;
   bool get wiping => _wiping;
-  List<SavedVideo> get items => List.unmodifiable(_items);
-  List<SavedVideo> get likes =>
-      List.unmodifiable(_likes.values.toList().reversed);
+  // Keep independent immutable snapshots. A history timestamp change must
+  // not copy the entire (uncapped) likes collection or rebuild its page.
+  List<SavedVideo>? _historySnapshot;
+  List<SavedVideo>? _likesSnapshot;
+  List<SavedVideo> get items => _historySnapshot ??= List.unmodifiable(_items);
+  List<SavedVideo> get likes => _likesSnapshot ??= List.unmodifiable(
+    _likes.values.toList(growable: false).reversed,
+  );
   int get likeCount => _likes.length;
 
   bool isLiked(VideoItem item, {String? siteId}) =>
@@ -215,34 +230,50 @@ class WatchHistory extends ChangeNotifier {
   Future<Directory> _dir() async => _directory ??= await _supportDirectory();
   Future<void> load() => _loading ??= _load();
 
-  Future<List<SavedVideo>> _read(Directory dir, String name) async {
+  // Pass only the data across isolates, never the notifier, UI or handles.
+  static (List<SavedVideo>, bool) _decode((String, bool) input) {
+    final (raw, history) = input;
+    final decoded = jsonDecode(raw);
+    if (decoded is! List) return (<SavedVideo>[], false);
     final result = <String, SavedVideo>{};
+    var migrated = false;
+    for (final row in decoded) {
+      if (row is! Map) continue;
+      try {
+        final video = SavedVideo.fromJson(row);
+        // Older releases could include live sessions. Keep live likes.
+        if (history && video.isLive) {
+          migrated = true;
+          continue;
+        }
+        result.putIfAbsent(video.key, () => video);
+        if (history && result.length == maxItems) break;
+      } on FormatException {
+        continue;
+      }
+    }
+    return (result.values.toList(growable: false), migrated);
+  }
+
+  static String _encode(List<SavedVideo> entries) => jsonEncode(entries);
+
+  Future<List<SavedVideo>> _read(Directory dir, String name) async {
     try {
       final file = File('${dir.path}/$name');
       if (!await file.exists()) return [];
       if (Platform.isIOS) await FileUtils.excludeFromBackup(file.path);
-      final decoded = jsonDecode(await file.readAsString());
-      if (decoded is! List) return [];
-      for (final row in decoded) {
-        if (row is! Map) continue;
-        try {
-          final video = SavedVideo.fromJson(row);
-          // 2.8.81 could include live sessions. Purge them on first read
-          // without changing likes, timestamps or the order of VOD entries.
-          if (name == _historyName && video.isLive) {
-            _dirty.add(name);
-            continue;
-          }
-          result.putIfAbsent(video.key, () => video);
-          if (name == _historyName && result.length == maxItems) break;
-        } on FormatException {
-          continue;
-        }
-      }
+      final raw = await file.readAsString();
+      if (_wiping) return [];
+      final input = (raw, name == _historyName);
+      final (entries, migrated) = raw.length >= 32 * 1024
+          ? await compute(_decode, input, debugLabel: 'saved-read')
+          : _decode(input);
+      if (migrated && !_wiping) _dirty.add(name);
+      return entries;
     } on Exception {
       // An unreadable file must not prevent loading the other list.
+      return [];
     }
-    return result.values.toList();
   }
 
   Future<void> _load() async {
@@ -253,6 +284,7 @@ class WatchHistory extends ChangeNotifier {
         _read(dir, _likesName),
       ]);
       if (_wiping) return;
+      _historySnapshot = _likesSnapshot = null;
       _items.addAll(lists[0]);
       for (final video in lists[1].reversed) {
         _likes[video.key] = video;
@@ -275,6 +307,7 @@ class WatchHistory extends ChangeNotifier {
     _owner = owner;
     final key = video.key;
     final saved = _preferTranslated(video);
+    _historySnapshot = null;
     _items.removeWhere((e) => e.key == key);
     _items.insert(0, saved);
     if (_items.length > maxItems) _items.removeLast();
@@ -314,10 +347,14 @@ class WatchHistory extends ChangeNotifier {
     final updateLike = like != null && matches(like);
     if (index < 0 && !updateLike) return;
     if (index >= 0) {
+      _historySnapshot = null;
       _items[index] = _items[index].withTitle(zh);
       _dirty.add(_historyName);
     }
-    if (updateLike) _likes[key] = like.withTitle(zh);
+    if (updateLike) {
+      _likesSnapshot = null;
+      _likes[key] = like.withTitle(zh);
+    }
     notifyListeners();
     await _persist(updateLike ? _likesName : _historyName);
   }
@@ -331,6 +368,7 @@ class WatchHistory extends ChangeNotifier {
     if (current.time?.millisecondsSinceEpoch == now.millisecondsSinceEpoch) {
       return;
     }
+    _historySnapshot = null;
     _items[0] = SavedVideo(current.item, siteId: current.siteId, time: now);
     // A route may be disposing while Flutter is walking the widget tree.
     scheduleMicrotask(() {
@@ -344,6 +382,7 @@ class WatchHistory extends ChangeNotifier {
     if (!_ready) await load();
     if (_wiping) return;
     final video = SavedVideo(item, siteId: siteId, time: _now());
+    _likesSnapshot = null;
     if (_likes.remove(video.key) == null) {
       _likes[video.key] = _preferTranslated(video);
     }
@@ -355,6 +394,7 @@ class WatchHistory extends ChangeNotifier {
     if (!_ready) await load();
     if (_wiping) return;
     _owner = null;
+    _historySnapshot = _likesSnapshot = null;
     _items.clear();
     if (_likes.isNotEmpty) _dirty.add(_likesName);
     _likes.clear();
@@ -367,6 +407,7 @@ class WatchHistory extends ChangeNotifier {
   Future<void> wipeForExit() async {
     _wiping = true;
     _owner = null;
+    _historySnapshot = _likesSnapshot = null;
     _items.clear();
     _likes.clear();
     _dirty.clear();
@@ -374,19 +415,29 @@ class WatchHistory extends ChangeNotifier {
     await _loading;
     await _writing;
     try {
-      final dir = await _dir();
-      for (final name in [_historyName, _likesName]) {
-        for (final suffix in ['', '.pending']) {
-          try {
-            await File('${dir.path}/$name$suffix').delete();
-          } on FileSystemException {
-            // Files need not exist. The native wipe also removes this directory.
-          }
-        }
-      }
+      await removeSavedFiles(await _dir());
     } catch (_) {
       // Continue with the native wipe even without path_provider.
     }
+  }
+
+  /// Delete both committed and in-progress snapshots. A missing file is
+  /// normal, but a permissions or storage failure must reach the caller.
+  static Future<void> removeSavedFiles(Directory dir) async {
+    Future<void> remove(String name) async {
+      try {
+        await File('${dir.path}/$name').delete();
+      } on PathNotFoundException {
+        return;
+      }
+    }
+
+    await Future.wait([
+      for (final name in [_historyName, _likesName]) ...[
+        remove(name),
+        remove('$name.pending'),
+      ],
+    ]);
   }
 
   Future<void> _persist(String name) {
@@ -404,8 +455,12 @@ class WatchHistory extends ChangeNotifier {
         try {
           final file = File('${dir.path}/$name');
           final pending = File('${file.path}.pending');
-          final entries = name == _historyName ? _items : likes;
-          await pending.writeAsString(jsonEncode(entries), flush: true);
+          final entries = name == _historyName ? items : likes;
+          final raw = entries.length >= 256
+              ? await compute(_encode, entries, debugLabel: 'saved-write')
+              : _encode(entries);
+          if (_wiping) break;
+          await pending.writeAsString(raw, flush: true);
           if (Platform.isIOS) await FileUtils.excludeFromBackup(pending.path);
           await pending.rename(file.path);
           retry.remove(name);

@@ -5,6 +5,7 @@ import 'dart:math';
 import 'package:dio/dio.dart';
 
 import '../models/video_item.dart';
+import '../utils/request_scope.dart';
 import '../utils/http_client.dart';
 import '../utils/http_headers.dart';
 import 'mirror_ranker.dart';
@@ -120,7 +121,7 @@ class MitaoApi {
   static final _reExtInf = RegExp(r'#EXTINF:([\d.]+)');
 
   MitaoApi({Dio? dio, CancelToken? cancelToken})
-      : _cancelToken = cancelToken ?? CancelToken(),
+      : _requests = RequestScope(parent: cancelToken),
         _dio = dio ??
             AppHttpClient.create(
               headers: {
@@ -131,7 +132,6 @@ class MitaoApi {
     _dio.interceptors.add(
       InterceptorsWrapper(
         onRequest: (options, handler) {
-          options.cancelToken ??= _cancelToken;
           options.headers['Referer'] = '$base/';
           options.headers['Origin'] = base;
           handler.next(options);
@@ -141,12 +141,12 @@ class MitaoApi {
   }
 
   final Dio _dio;
-  CancelToken _cancelToken;
+  RequestScope _requests;
 
   void cancelRequests([String reason = 'cancelled']) {
-    final token = _cancelToken;
-    _cancelToken = CancelToken();
-    if (!token.isCancelled) token.cancel(reason);
+    final previous = _requests;
+    _requests = RequestScope();
+    previous.cancel(reason);
   }
 
   Future<String> _getHtml(String url) async {
@@ -215,16 +215,8 @@ class MitaoApi {
   }
 
   Future<String> _getHtmlOnce(String url) async {
-    final token = CancelToken();
-    // Cascade the instance-level cancel (page exit / tab switch).
-    if (_cancelToken.isCancelled) {
-      token.cancel();
-    } else {
-      // ignore: discarded_futures
-      _cancelToken.whenCancel.then((_) {
-        if (!token.isCancelled) token.cancel();
-      });
-    }
+    final requests = _requests;
+    final token = requests.acquire();
     final Response<String> res;
     try {
       res = await _dio
@@ -240,6 +232,8 @@ class MitaoApi {
         AppHttpClient.markProxySuspect();
       }
       rethrow;
+    } finally {
+      requests.release(token);
     }
     final status = res.statusCode ?? 0;
     if (status == 401 || status == 403) {
@@ -711,9 +705,12 @@ class MitaoApi {
   /// Follow master m3u8 → media playlist; some CDNs need site Referer.
   Future<String> _resolvePlayableUrl(String playUrl) async {
     if (!playUrl.toLowerCase().contains('.m3u8')) return playUrl;
+    final requests = _requests;
+    final token = requests.acquire();
     try {
       final res = await _dio.get<String>(
         playUrl,
+        cancelToken: token,
         options: Options(
           responseType: ResponseType.plain,
           headers: {
@@ -750,6 +747,8 @@ class MitaoApi {
       }
     } catch (e) {
       if (e is DioException && CancelToken.isCancel(e)) rethrow;
+    } finally {
+      requests.release(token);
     }
     return playUrl;
   }
@@ -768,11 +767,14 @@ class MitaoApi {
   /// reports duration=0 for some HLS.
   Future<int> _durationFromM3u8(String playUrl) async {
     if (!playUrl.toLowerCase().contains('m3u8')) return 0;
+    final requests = _requests;
+    final token = requests.acquire();
     try {
       var url = playUrl;
       for (var hop = 0; hop < 2; hop++) {
         final res = await _dio.get<String>(
           url,
+          cancelToken: token,
           options: Options(
             responseType: ResponseType.plain,
             headers: AppHttpHeaders.forMediaUrl(url, pageUrl: base),
@@ -803,6 +805,8 @@ class MitaoApi {
       }
     } catch (e) {
       if (e is DioException && CancelToken.isCancel(e)) rethrow;
+    } finally {
+      requests.release(token);
     }
     return 0;
   }

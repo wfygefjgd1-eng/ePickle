@@ -6,6 +6,7 @@ import 'package:dio/dio.dart';
 import 'package:html/parser.dart' as html_parser;
 
 import '../models/video_item.dart';
+import '../utils/request_scope.dart';
 import '../utils/http_client.dart';
 import '../utils/http_headers.dart';
 import 'app_settings.dart';
@@ -36,22 +37,15 @@ class HuangGuoApi implements ShortDramaApi {
   static const _singleRequestTimeout = Duration(seconds: 10);
 
   HuangGuoApi({AppSettings? settings, Dio? dio, CancelToken? cancelToken})
-    : _cancelToken = cancelToken ?? CancelToken(),
+    : _requests = RequestScope(parent: cancelToken),
       _dio = dio ?? AppHttpClient.create() {
     _settings = settings;
-    _dio.interceptors.add(
-      InterceptorsWrapper(
-        onRequest: (options, handler) {
-          options.cancelToken ??= _cancelToken;
-          handler.next(options);
-        },
-      ),
-    );
+
   }
 
   AppSettings? _settings;
   final Dio _dio;
-  CancelToken _cancelToken;
+  RequestScope _requests;
 
   /// 剧集缓存：detail url → 各集 VideoItem（第 1 集起，含直接播放地址）。
   /// 播放器在详情抓取完成后展开成连续翻页条目。
@@ -76,9 +70,9 @@ class HuangGuoApi implements ShortDramaApi {
 
   @override
   void cancelRequests([String reason = 'cancelled']) {
-    final token = _cancelToken;
-    _cancelToken = CancelToken();
-    if (!token.isCancelled) token.cancel(reason);
+    final previous = _requests;
+    _requests = RequestScope();
+    previous.cancel(reason);
   }
 
   Future<String> _getHtml(String url, {Duration? timeout}) async {
@@ -110,16 +104,8 @@ class HuangGuoApi implements ShortDramaApi {
   }
 
   Future<String> _getHtmlOnce(String url, {Duration? timeout}) async {
-    final token = CancelToken();
-    // Cascade the instance-level cancel (page exit / tab switch).
-    if (_cancelToken.isCancelled) {
-      token.cancel();
-    } else {
-      // ignore: discarded_futures
-      _cancelToken.whenCancel.then((_) {
-        if (!token.isCancelled) token.cancel();
-      });
-    }
+    final requests = _requests;
+    final token = requests.acquire();
     final origin = _originOf(url);
     final Response<String> res;
     try {
@@ -149,6 +135,8 @@ class HuangGuoApi implements ShortDramaApi {
         AppHttpClient.markProxySuspect();
       }
       rethrow;
+    } finally {
+      requests.release(token);
     }
     final status = res.statusCode ?? 0;
     if (status == 401 || status == 403) {
@@ -746,15 +734,8 @@ class HuangGuoApi implements ShortDramaApi {
     String pageUrl,
   ) async {
     final url = '$base/api/videos/$dramaId/episodes/$ep/playback';
-    final token = CancelToken();
-    if (_cancelToken.isCancelled) {
-      token.cancel();
-    } else {
-      // ignore: discarded_futures
-      _cancelToken.whenCancel.then((_) {
-        if (!token.isCancelled) token.cancel();
-      });
-    }
+    final requests = _requests;
+    final token = requests.acquire();
     try {
       final res = await _dio
           .post<String>(
@@ -817,9 +798,14 @@ class HuangGuoApi implements ShortDramaApi {
         if (app.isNotEmpty) headers['x-cdn-app'] = app;
       }
       return (stream, headers);
+    } on TimeoutException {
+      if (!token.isCancelled) token.cancel('request timeout');
+      return null;
     } catch (e) {
       if (e is DioException && CancelToken.isCancel(e)) rethrow;
       return null;
+    } finally {
+      requests.release(token);
     }
   }
 
@@ -904,9 +890,12 @@ class HuangGuoApi implements ShortDramaApi {
 
   /// Sum EXTINF so the UI gets a seek bar for HLS short dramas.
   Future<int> _durationFromM3u8(String playUrl, String pageUrl) async {
+    final requests = _requests;
+    final token = requests.acquire();
     try {
       final res = await _dio.get<String>(
         playUrl,
+        cancelToken: token,
         options: Options(
           responseType: ResponseType.plain,
           headers: {
@@ -943,6 +932,7 @@ class HuangGuoApi implements ShortDramaApi {
         if (next == null) return 0;
         final resolved = await _dio.get<String>(
           _absUrl(playUrl, next),
+          cancelToken: token,
           options: Options(
             responseType: ResponseType.plain,
             headers: {
@@ -969,6 +959,8 @@ class HuangGuoApi implements ShortDramaApi {
     } catch (e) {
       if (e is DioException && CancelToken.isCancel(e)) rethrow;
       return 0;
+    } finally {
+      requests.release(token);
     }
   }
 

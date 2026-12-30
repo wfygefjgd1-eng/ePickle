@@ -4,9 +4,9 @@ import 'package:pointycastle/export.dart'
     show CBCBlockCipher, AESEngine, ParametersWithIV, KeyParameter;
 import 'package:webview_windows/webview_windows.dart';
 import 'http_client.dart';
+import 'request_scope.dart';
 import 'dart:async';
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 class NativeBrowserHttpResponse {
@@ -36,21 +36,31 @@ class NativeBrowserHttp {
   /// fallbacks for other feeds.
   static const _maxConcurrentRenders = 2;
   static int _activeRenders = 0;
-  static final List<Completer<void>> _renderWaiters = [];
+  static final _renderWaiters = <Completer<bool>>[];
 
-  static Future<void> _acquireRenderSlot() async {
-    while (_activeRenders >= _maxConcurrentRenders) {
-      final gate = Completer<void>();
-      _renderWaiters.add(gate);
-      await gate.future;
+  static Future<bool> _acquireRenderSlot(Duration budget) async {
+    if (_activeRenders < _maxConcurrentRenders) {
+      _activeRenders++;
+      return true;
     }
-    _activeRenders++;
+    final gate = Completer<bool>();
+    _renderWaiters.add(gate);
+    final timer = Timer(budget, () {
+      if (_renderWaiters.remove(gate)) gate.complete(false);
+    });
+    try {
+      return await gate.future;
+    } finally {
+      timer.cancel();
+    }
   }
 
   static void _releaseRenderSlot() {
-    _activeRenders--;
     if (_renderWaiters.isNotEmpty) {
-      _renderWaiters.removeAt(0).complete();
+      // Transfer the occupied slot directly, avoiding a race with a new caller.
+      _renderWaiters.removeAt(0).complete(true);
+    } else {
+      _activeRenders--;
     }
   }
 
@@ -63,15 +73,21 @@ class NativeBrowserHttp {
       if (Platform.isWindows) {
         return null; // render() supplies the browser fallback.
       }
-      final raw = await _channel.invokeMapMethod<String, dynamic>('get', {
-        'url': url,
-        'headers': headers,
-        'timeoutMs': timeout.inMilliseconds,
-      });
-      if (raw == null) return null;
+      if (RequestScope.currentCancelled || timeout <= Duration.zero) {
+        return null;
+      }
+      final raw = await _channel
+          .invokeMapMethod<String, dynamic>('get', {
+            'url': url,
+            'headers': headers,
+            'timeoutMs': timeout.inMilliseconds,
+          })
+          .timeout(timeout + const Duration(seconds: 2));
+      if (raw == null || RequestScope.currentCancelled) return null;
       return _parse(url, raw);
-    } on PlatformException catch (e) {
-      debugPrint('NativeBrowserHttp.get failed for $url: ${e.message}');
+    } on TimeoutException {
+      return null;
+    } on PlatformException {
       return null;
     } on MissingPluginException {
       return null;
@@ -125,8 +141,14 @@ class NativeBrowserHttp {
     required Map<String, String> headers,
     required Duration timeout,
   }) async {
-    await _acquireRenderSlot();
+    if (RequestScope.currentCancelled || timeout <= Duration.zero) return null;
+    final watch = Stopwatch()..start();
+    if (!await _acquireRenderSlot(timeout)) return null;
     try {
+      final remaining = timeout - watch.elapsed;
+      if (RequestScope.currentCancelled || remaining.inMilliseconds < 1) {
+        return null;
+      }
       if (Platform.isWindows) {
         return await _windowsPage(url, headers, timeout).timeout(timeout);
       }
@@ -137,16 +159,14 @@ class NativeBrowserHttp {
           .invokeMapMethod<String, dynamic>('renderGet', {
             'url': url,
             'headers': headers,
-            'timeoutMs': timeout.inMilliseconds,
+            'timeoutMs': remaining.inMilliseconds,
           })
-          .timeout(timeout + const Duration(seconds: 2));
-      if (raw == null) return null;
+          .timeout(remaining + const Duration(seconds: 2));
+      if (raw == null || RequestScope.currentCancelled) return null;
       return _parse(url, raw);
     } on TimeoutException {
-      debugPrint('NativeBrowserHttp.render timed out for $url');
       return null;
-    } on PlatformException catch (e) {
-      debugPrint('NativeBrowserHttp.render failed for $url: ${e.message}');
+    } on PlatformException {
       return null;
     } on MissingPluginException {
       return null;
@@ -204,21 +224,23 @@ class NativeBrowserHttp {
       }
     }
     try {
-      final raw = await _channel.invokeMethod<Uint8List>('getBytes', {
-        'url': url,
-        'headers': headers,
-        'timeoutMs': timeout.inMilliseconds,
-        if (aesKeyHex != null) 'aesKeyHex': aesKeyHex,
-        if (aesIvHex != null) 'aesIvHex': aesIvHex,
-      });
-      return raw;
-    } on PlatformException catch (e) {
-      // Includes native "native_http_decrypt_failed" (AES key/iv mismatch or
-      // broken ciphertext) — surfaces as null so callers fall back gracefully.
-      debugPrint(
-        'NativeBrowserHttp.getBytes failed for $url'
-        ' (aes=${aesKeyHex != null}): ${e.message}',
-      );
+      if (RequestScope.currentCancelled || timeout <= Duration.zero) {
+        return null;
+      }
+      final raw = await _channel
+          .invokeMethod<Uint8List>('getBytes', {
+            'url': url,
+            'headers': headers,
+            'timeoutMs': timeout.inMilliseconds,
+            if (aesKeyHex != null) 'aesKeyHex': aesKeyHex,
+            if (aesIvHex != null) 'aesIvHex': aesIvHex,
+          })
+          .timeout(timeout + const Duration(seconds: 2));
+      return RequestScope.currentCancelled ? null : raw;
+    } on TimeoutException {
+      return null;
+    } on PlatformException {
+      // Platform errors can contain signed URLs or request data.
       return null;
     } on MissingPluginException {
       return null;

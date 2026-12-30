@@ -22,26 +22,15 @@ import '../services/source_catalog.dart';
 class PlaybackSolo {
   PlaybackSolo._();
 
-  /// 被跟踪的解码器。只增不主动删：dispose 后的条目会在 enforceSolo 的
-  /// pause 抛错时顺手摘除，另设 FIFO 上限防长会话累积（被挤掉的必然是
-  /// 早已 dispose 的老控制器——活跃的冻结/预载条目离队首相差几十次创建）。
-  static final List<VideoPlayerController> _tracked =
-      <VideoPlayerController>[];
+  // Controllers already belong to the active feed, lookahead or warmup
+  // pool. A safety net must not keep disposed players and their headers
+  // alive, or evict a still-active controller after a long swipe session.
+  static final _tracked = <WeakReference<VideoPlayerController>>[];
 
-  /// 每次滑动新建 ~1-3 个控制器；24 ≈ 8 条滑动深度内全部保持被跟踪，
-  /// 而任何存活控制器的年龄都不可能超过一个滑动周期。
-  static const _maxTracked = 24;
-
-  /// 控制器创建时登记（三个构造点：两个信息流屏的 _createNetworkPlayer、
-  /// MediaPrewarm.warm）。重复登记按同一性去重。
   static void track(VideoPlayerController controller) {
-    for (final c in _tracked) {
-      if (identical(c, controller)) return;
-    }
-    _tracked.add(controller);
-    while (_tracked.length > _maxTracked) {
-      _tracked.removeAt(0);
-    }
+    _tracked.removeWhere((ref) => ref.target == null);
+    if (_tracked.any((ref) => identical(ref.target, controller))) return;
+    _tracked.add(WeakReference(controller));
   }
 
   /// 即将在 [active] 上开始播放：把其它一切已初始化的控制器压停。
@@ -49,15 +38,20 @@ class PlaybackSolo {
   /// 不 await 也避免给滑动起播串行加延迟。
   static void enforceSolo(VideoPlayerController active) {
     for (var i = _tracked.length - 1; i >= 0; i--) {
-      final c = _tracked[i];
+      final ref = _tracked[i];
+      final c = ref.target;
+      if (c == null) {
+        _tracked.removeAt(i);
+        continue;
+      }
       if (identical(c, active)) continue;
       // 未初始化的控制器不可能在出声（也不会 autoplay）；对它调 pause 会
       // 抛 StateError，还会把一个即将合法播放的候选误摘出跟踪表。
       if (!c.value.isInitialized) continue;
       unawaited(
         c.pause().catchError((_) {
-          // dispose 后的控制器 pause 必然抛错：借机摘除死条目。
-          _tracked.remove(c);
+          // A transient platform error need not mean the player is dead.
+          // Keep the weak reference until the controller is collected.
         }),
       );
     }

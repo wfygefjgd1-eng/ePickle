@@ -6,6 +6,7 @@ import 'package:provider/provider.dart';
 
 import '../app_identity.dart';
 import '../models/video_item.dart';
+import '../services/app_route_observer.dart';
 import '../services/app_settings.dart';
 import '../services/appearance.dart';
 import '../services/feed_detail_cache.dart';
@@ -16,8 +17,10 @@ import '../services/media_prewarm.dart';
 import '../services/mirror_ranker.dart';
 import '../services/mitao_api.dart';
 import '../services/phub_api.dart';
+import '../services/site_tag_feed.dart';
 import '../services/source_catalog.dart';
 import '../services/xvideos_api.dart';
+import '../utils/async_pool.dart';
 import '../utils/playback_helpers.dart';
 import '../widgets/global_search_field.dart';
 import '../widgets/home_platforms.dart';
@@ -35,11 +38,15 @@ class HomePage extends StatefulWidget {
   State<HomePage> createState() => _HomePageState();
 }
 
-class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
+class _HomePageState extends State<HomePage>
+    with WidgetsBindingObserver, RouteAware {
   final _searchCtrl = TextEditingController();
   final _focusNode = FocusNode();
   String _versionLabel = '';
   bool _prewarmStarted = false;
+  bool _covered = false;
+  PageRoute<dynamic>? _route;
+  LayoutSettings? _layout;
   bool _lastAggressive = false;
   AppSettings? _settings;
   Timer? _prewarmTimer;
@@ -57,22 +64,54 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     _settings = context.read<AppSettings>();
     _lastAggressive = _settings!.aggressivePrewarm;
     _settings!.addListener(_onAppSettingsChanged);
+    _layout = context.read<LayoutSettings>()..addListener(_onLayoutChanged);
     _loadVersion();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      _prewarmTimer = Timer(const Duration(milliseconds: 600), () {
-        if (mounted) unawaited(_prewarmHomeFeeds());
-      });
+    WidgetsBinding.instance.addPostFrameCallback((_) => _schedulePrewarm());
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final route = ModalRoute.of(context);
+    if (route is! PageRoute || identical(route, _route)) return;
+    appRouteObserver.unsubscribe(this);
+    _route = route;
+    appRouteObserver.subscribe(this, route);
+  }
+
+  @override
+  void didPushNext() {
+    _covered = true;
+    _prewarmTimer?.cancel();
+  }
+
+  @override
+  void didPopNext() {
+    _covered = false;
+    _schedulePrewarm();
+  }
+
+  void _schedulePrewarm() {
+    if (!mounted || _covered || _prewarmStarted) return;
+    _prewarmTimer?.cancel();
+    _prewarmTimer = Timer(const Duration(milliseconds: 600), () {
+      if (mounted) unawaited(_prewarmHomeFeeds());
     });
   }
 
-  /// 激进预加载开关在设置里被切换：开 → 清掉普通预热暂存的快照，立即按
-  /// 激进范围重跑（随机页站点才能拿到计划页）；关 → 释放全部预热解码器。
+  void _onLayoutChanged() {
+    // A disabled or removed source should no longer consume prefetch slots.
+    _prewarmRun++;
+    MediaPrewarm.instance.disposeAll('平台列表已变更');
+  }
+
+  /// A changed prefetch budget invalidates all work from the previous run.
   void _onAppSettingsChanged() {
     final s = _settings;
     if (!mounted || s == null) return;
     if (s.aggressivePrewarm == _lastAggressive) return;
     _lastAggressive = s.aggressivePrewarm;
+    _prewarmRun++;
     if (s.aggressivePrewarm) {
       final layout = context.read<LayoutSettings>();
       for (final site in layout.enabledVideoSites) {
@@ -100,6 +139,10 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    appRouteObserver.unsubscribe(this);
+    _prewarmRun++;
+    _layout?.removeListener(_onLayoutChanged);
+    MediaPrewarm.instance.setEnabled(false);
     _prewarmTimer?.cancel();
     _prewarmTimer = null;
     _prewarmStarted = false;
@@ -184,34 +227,29 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    // 后台期间不再用 600ms 定时器自旋（每次触发只重排一次，退到后台会无限
-    // 唤醒）：恢复前台时补跑一次预热，确保"启动即退后台"不会永久跳过预热。
-    if (state == AppLifecycleState.resumed && mounted && !_prewarmStarted) {
+    if (state == AppLifecycleState.resumed) {
+      _schedulePrewarm();
+    } else {
       _prewarmTimer?.cancel();
-      _prewarmTimer = Timer(const Duration(milliseconds: 600), () {
-        if (mounted) unawaited(_prewarmHomeFeeds());
-      });
+      _prewarmRun++;
     }
   }
 
   Future<void> _prewarmHomeFeeds() async {
-    if (_prewarmStarted || !mounted) return;
-    // Don't spend network if the app was backgrounded within the delay: skip
-    // silently and let didChangeAppLifecycleState re-trigger on resume.
+    if (_prewarmStarted || !mounted || _covered || _navLock) return;
     final lifecycle = WidgetsBinding.instance.lifecycleState;
     if (lifecycle != null && lifecycle != AppLifecycleState.resumed) return;
     _prewarmStarted = true;
     final runId = ++_prewarmRun;
-    final settings = _settings ?? context.read<AppSettings>();
+    final settings = _settings!;
     final aggressive = settings.aggressivePrewarm;
     MediaPrewarm.instance.setEnabled(aggressive);
-    // Keep all first pages available, but reserve detail traffic for the
-    // first four cards. Other cards load details when opened.
-    const detailSites = 4;
-    final detailCount = aggressive ? 12 : 2;
-    final sites = context
-        .read<LayoutSettings>()
-        .enabledVideoSites
+    bool current() => mounted && runId == _prewarmRun;
+    bool idle() => current() && !_covered && !_navLock;
+
+    // Prioritize visible cards. A slow mirror must not hold up the whole
+    // queue, and a page opened during warmup can reuse its pending response.
+    final sites = _layout!.enabledVideoSites
         .where(
           (s) =>
               s.ready &&
@@ -220,60 +258,63 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               !s.isLangmeiParser,
         )
         .toList(growable: false);
-    // Independent site fetches run in parallel: one wave instead of a chain.
-    await Future.wait(
-      sites.asMap().entries.map((entry) async {
-        final siteIndex = entry.key;
-        final site = entry.value;
-        if (!mounted || runId != _prewarmRun) return;
-        final tag = site.directoryTags.first;
-        final cacheKey = 'directory_${site.id}_${tag.id}';
-        if (FeedListCache.take(cacheKey) != null) return;
-        try {
-          // 分类目录保持上游分页顺序；不使用随机信息流页码。
-          const page = 1;
-          final list = await _fetchPrewarmList(site, tag, page: page);
-          if (!mounted || runId != _prewarmRun || list.isEmpty) return;
-          FeedListCache.put(
-            cacheKey,
-            FeedListSnapshot(
-              items: list,
-              seen: <String>{for (final item in list) item.viewkey},
-              index: 0,
-              sourcePage: page,
+
+    Future<void> warmDetails(
+      int rank,
+      SiteDef site,
+      List<VideoItem> list,
+    ) async {
+      // Only the first few visible rows merit speculative detail requests.
+      final count = aggressive ? 4 : 1;
+      for (var i = 0; i < list.length && i < count && idle(); i++) {
+        final item = list[i];
+        final detail = await FeedDetailCache.stage(
+          item.url,
+          () => _prewarmDetail(site, item),
+          isCurrent: current,
+        );
+        if (!idle()) return;
+        if (aggressive &&
+            i == 0 &&
+            detail != null &&
+            rank < MediaPrewarm.maxWarmPlayers) {
+          unawaited(
+            MediaPrewarm.instance.warm(
+              site: site,
+              item: item,
+              detail: detail,
+              qualityCap: settings.qualityCap,
             ),
           );
-          if (siteIndex >= detailSites) return;
-          for (var i = 0; i < list.length && i < detailCount; i++) {
-            if (!mounted ||
-                _navLock ||
-                runId != _prewarmRun ||
-                WidgetsBinding.instance.lifecycleState !=
-                    AppLifecycleState.resumed) {
-              return;
-            }
-            final detail = await _prewarmDetail(site, list[i]);
-            if (mounted &&
-                !_navLock &&
-                runId == _prewarmRun &&
-                aggressive &&
-                i == 0 &&
-                detail != null &&
-                siteIndex < MediaPrewarm.maxWarmPlayers) {
-              // Fire-and-forget：预热失败静默放弃，播放页自动走冷启动。
-              unawaited(
-                MediaPrewarm.instance.warm(
-                  site: site,
-                  item: list[i],
-                  detail: detail,
-                  qualityCap: settings.qualityCap,
-                ),
-              );
-            }
+        }
+      }
+    }
+
+    final details = <Future<void>>[];
+    await runBounded(
+      sites.indexed,
+      concurrency: 4,
+      isCurrent: idle,
+      run: (entry) async {
+        final (rank, site) = entry;
+        final tag = site.directoryTags.first;
+        final key = 'directory_${site.id}_${tag.id}';
+        if (FeedListCache.take(key) != null) return;
+        try {
+          final list = await FeedListCache.stageFirstPage(
+            key,
+            () => _fetchPrewarmList(site, tag),
+            isCurrent: current,
+          );
+          if (idle() && rank < 4 && list.isNotEmpty) {
+            details.add(warmDetails(rank, site, list));
           }
-        } catch (_) {}
-      }),
+        } catch (_) {
+          // The foreground loader retries using its full mirror budget.
+        }
+      },
     );
+    await Future.wait(details);
   }
 
   /// Prefetch one item's detail into [FeedDetailCache]; returns the fetched
@@ -324,7 +365,6 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       // 播放页于是直接开 WebView；退出重进清缓存后才恢复原生播放——正是
       // 用户反馈的"突然全变网页、重进才好"。播放页会自己重试抽取。
       if (detail.prefersBrowserPlayer || detail.streams.isEmpty) return null;
-      FeedDetailCache.put(item.url, detail);
       return detail;
     } catch (_) {
       return null;
@@ -356,7 +396,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           site,
           tagId: tag.id,
           page: page,
-          limit: 40,
+          limit: SiteTagFeed.pageLimit(site),
         );
     }
   }

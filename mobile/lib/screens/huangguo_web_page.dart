@@ -194,11 +194,7 @@ class _HuangGuoWebPageState extends State<HuangGuoWebPage> {
       final thumbs = list
           .where((item) => item.thumb != null && item.thumb!.isNotEmpty)
           .length;
-      HgCoverLog.add(
-        'load: channel=$channel query=$query topic=$topic '
-        'items=${list.length} thumbs=$thumbs/${list.length} '
-        'first=${list.isEmpty ? '-' : list.first.thumb}',
-      );
+      HgCoverLog.add('load: items=${list.length} thumbs=$thumbs');
       setState(() {
         _items = list;
         _page = 1;

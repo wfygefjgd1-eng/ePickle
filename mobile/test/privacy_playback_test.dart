@@ -11,6 +11,7 @@ import 'package:epickle/services/app_settings.dart';
 import 'package:epickle/services/generic_site_api.dart';
 import 'package:epickle/services/huangguo_api.dart';
 import 'package:epickle/services/layout_settings.dart';
+import 'package:epickle/services/media_prewarm.dart';
 import 'package:epickle/services/mitao_api.dart';
 import 'package:epickle/services/phub_api.dart';
 import 'package:epickle/services/player_chrome.dart';
@@ -27,25 +28,36 @@ import 'package:video_player_platform_interface/video_player_platform_interface.
 
 class _Decoder extends VideoPlayerPlatform {
   int ids = 0;
+  Completer<void>? createGate;
   final plays = <int>[];
+  final disposed = <int>[];
+  final released = <int, Completer<void>>{};
   final urls = <int, String>{};
   @override
   Future<void> init() async {}
   @override
   Future<int?> createWithOptions(VideoCreationOptions options) async {
     final id = ++ids;
+    released[id] = Completer<void>();
     urls[id] = options.dataSource.uri!;
+    if (createGate != null) await createGate!.future;
     return id;
   }
 
   @override
-  Stream<VideoEvent> videoEventsFor(int playerId) => Stream.value(
-    VideoEvent(
-      eventType: VideoEventType.initialized,
-      duration: const Duration(minutes: 3),
-      size: const Size(480, 270),
-    ),
-  );
+  Stream<VideoEvent> videoEventsFor(int playerId) {
+    // Real decoder event streams stay open until the controller cancels.
+    final events = StreamController<VideoEvent>(onCancel: () async {});
+    events.add(
+      VideoEvent(
+        eventType: VideoEventType.initialized,
+        duration: const Duration(minutes: 3),
+        size: const Size(480, 270),
+      ),
+    );
+    return events.stream;
+  }
+
   @override
   Future<void> play(int playerId) async {
     plays.add(playerId);
@@ -54,7 +66,10 @@ class _Decoder extends VideoPlayerPlatform {
   @override
   Future<void> pause(int playerId) async {}
   @override
-  Future<void> dispose(int playerId) async {}
+  Future<void> dispose(int playerId) async {
+    disposed.add(playerId);
+    released[playerId]!.complete();
+  }
   @override
   Future<void> setVolume(int playerId, double volume) async {}
   @override
@@ -89,7 +104,8 @@ class _Api extends Fake implements GenericSiteApi {
     final item = _videos.firstWhere((e) => e.url == url);
     return VideoDetail(
       url: url,
-      title: item.title,
+      // A detail response must never replace the translated card title.
+      title: item == _videos.first ? 'English detail' : url,
       durationSec: 180,
       streams: [StreamQuality(url: '$url.mp4', width: 480, height: 270)],
     );
@@ -189,6 +205,72 @@ void main() {
     TargetPlatform.android,
     TargetPlatform.iOS,
   });
+
+  testWidgets(
+    'warm decoders transfer exactly once, expire idle and release on background',
+    (t) async {
+      final platform = VideoPlayerPlatform.instance;
+      final decoder = _Decoder();
+      VideoPlayerPlatform.instance = decoder;
+      final pool = MediaPrewarm.instance;
+      pool.setEnabled(true);
+      pool.didChangeAppLifecycleState(AppLifecycleState.resumed);
+      addTearDown(() {
+        pool.setEnabled(false);
+        VideoPlayerPlatform.instance = platform;
+      });
+      Future<void> warm(VideoItem item) async {
+        final site = SourceCatalog.xnxx;
+        await pool.warm(
+          site: site,
+          item: item,
+          detail: await _Api().getVideoDetail(site, item.url),
+          qualityCap: 720,
+        );
+      }
+
+      final first = _videos.first;
+      final path = '${first.url}.mp4';
+      await Future.wait([warm(first), warm(first), warm(_videos[1])]);
+      expect(decoder.ids, 2);
+      expect(decoder.plays, isEmpty);
+      final player = pool.take(first.url, path);
+      expect(player, isNotNull);
+      expect(player!.value.volume, 0);
+      expect(pool.take(first.url, path), isNull);
+      await decoder.released[2]!.future;
+      expect(decoder.disposed, [2]);
+      await player.dispose();
+      await warm(first);
+      await t.pump(const Duration(seconds: 61));
+      expect(pool.take(first.url, path), isNull);
+      await decoder.released[3]!.future;
+      expect(decoder.disposed, [2, 1, 3]);
+      await warm(first);
+      pool.didChangeAppLifecycleState(AppLifecycleState.inactive);
+      await decoder.released[4]!.future;
+      await warm(first);
+      expect(decoder.ids, 4);
+      expect(decoder.disposed, [2, 1, 3, 4]);
+      pool.didChangeAppLifecycleState(AppLifecycleState.resumed);
+      await warm(first);
+      expect(pool.take(first.url, 'https://fixture.test/different'), isNull);
+      await decoder.released[5]!.future;
+      expect(decoder.disposed, [2, 1, 3, 4, 5]);
+
+      decoder.createGate = Completer<void>();
+      final pending = warm(first);
+      await t.pump(const Duration(milliseconds: 1));
+      expect(decoder.ids, 6);
+      expect(pool.take(first.url, path), isNull);
+      decoder.createGate!.complete();
+      await pending;
+      expect(pool.take(first.url, path), isNull);
+      expect(decoder.disposed, [2, 1, 3, 4, 5, 6]);
+    },
+    timeout: const Timeout(Duration(seconds: 30)),
+    variant: variants,
+  );
 
   testWidgets(
     'like in the swipe player, leave, and replay the actual title from privacy',

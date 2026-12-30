@@ -48,6 +48,9 @@ class MainActivity : FlutterActivity() {
     private val channelStripchat = "epickle/stripchat_live_control"
 
     private val executor = Executors.newCachedThreadPool()
+    // Image bursts and page fallbacks must not create an unbounded number
+    // of threads or keep the proxy and privacy channels waiting behind them.
+    private val browserExecutor = Executors.newFixedThreadPool(6)
     private val mainHandler = Handler(Looper.getMainLooper())
     private val activeTasks = ConcurrentHashMap<String, HttpURLConnection>()
     private val activeRenderRequests = mutableMapOf<String, BrowserRenderRequest>()
@@ -81,6 +84,10 @@ class MainActivity : FlutterActivity() {
         }
 
         MethodChannel(messenger, channelBrowser).setMethodCallHandler { call, result ->
+            if (browserExecutor.isShutdown) {
+                result.error("http_cancelled", "Browser closed", null)
+                return@setMethodCallHandler
+            }
             val args = call.arguments as? Map<*, *>
             val rawUrl = args?.get("url") as? String
             if (rawUrl.isNullOrBlank()) {
@@ -90,39 +97,16 @@ class MainActivity : FlutterActivity() {
             val headers = (args["headers"] as? Map<*, *>)?.entries?.associate {
                 it.key.toString() to it.value.toString()
             } ?: emptyMap()
-            val timeoutMs = (args["timeoutMs"] as? Int) ?: 10000
+            val timeoutMs = ((args["timeoutMs"] as? Int) ?: 10000).coerceAtLeast(1)
             when (call.method) {
-                "get" -> {
-                    val safe = ReplyOnce(result)
-                    pendingGetReplies.add(safe)
-                    executor.execute {
-                        // Running now — no longer "queued"; this task owns the reply.
-                        pendingGetReplies.remove(safe)
-                        try {
-                            val resp = httpGet(rawUrl, headers, timeoutMs)
-                            mainHandler.post { safe.success(resp) }
-                        } catch (e: Exception) {
-                            mainHandler.post {
-                                safe.error("http_failed", e.message, null)
-                            }
-                        }
-                    }
+                "get" -> submitBrowserGet(result, timeoutMs, "http_failed") { remaining ->
+                    httpGet(rawUrl, headers, remaining)
                 }
                 "getBytes" -> {
-                    val safe = ReplyOnce(result)
-                    pendingGetReplies.add(safe)
-                    val aesKey = args?.get("aesKeyHex") as? String
-                    val aesIv = args?.get("aesIvHex") as? String
-                    executor.execute {
-                        pendingGetReplies.remove(safe)
-                        try {
-                            val bytes = httpGetBytes(rawUrl, headers, timeoutMs, aesKey, aesIv)
-                            mainHandler.post { safe.success(bytes) }
-                        } catch (e: Exception) {
-                            mainHandler.post {
-                                safe.error("native_http_failed", e.message, null)
-                            }
-                        }
+                    val aesKey = args["aesKeyHex"] as? String
+                    val aesIv = args["aesIvHex"] as? String
+                    submitBrowserGet(result, timeoutMs, "native_http_failed") { remaining ->
+                        httpGetBytes(rawUrl, headers, remaining, aesKey, aesIv)
                     }
                 }
                 "renderGet" -> {
@@ -189,7 +173,10 @@ class MainActivity : FlutterActivity() {
                             // History and likes live in Flutter's support directory.
                             val roots = listOf(filesDir, cacheDir, File(applicationInfo.dataDir, "app_flutter"))
                             for (root in roots) {
-                                root.listFiles()?.forEach {
+                                if (!root.exists()) continue
+                                val contents = root.listFiles()
+                                    ?: throw java.io.IOException("Cannot inspect local data")
+                                contents.forEach {
                                     if (it.exists() && !it.deleteRecursively() && it.exists()) {
                                         throw java.io.IOException("Cannot clear local data")
                                     }
@@ -201,8 +188,13 @@ class MainActivity : FlutterActivity() {
                                     android.webkit.WebStorage.getInstance().deleteAllData()
                                     val cookies = CookieManager.getInstance()
                                     cookies.removeAllCookies {
-                                        cookies.flush()
-                                        safe.success(null)
+                                        // This callback runs after the outer try block.
+                                        try {
+                                            cookies.flush()
+                                            safe.success(null)
+                                        } catch (_: Exception) {
+                                            safe.error("reset_failed", "网页数据清理失败", null)
+                                        }
                                     }
                                 } catch (_: Exception) {
                                     safe.error("reset_failed", "网页数据清理失败", null)
@@ -214,6 +206,7 @@ class MainActivity : FlutterActivity() {
                     }
                 }
                 "nuclearWipe" -> {
+                    cancelBrowserRequests()
                     // The OS stops this app and clears its own sandbox. Keep
                     // the manual fallback for devices that reject the request.
                     val accepted = try {
@@ -383,6 +376,46 @@ class MainActivity : FlutterActivity() {
 
     // ---------- HTTP GET ----------
 
+    private fun submitBrowserGet(
+        result: MethodChannel.Result,
+        timeoutMs: Int,
+        errorCode: String,
+        fetch: (Int) -> Any
+    ) {
+        val safe = ReplyOnce(result)
+        val deadline = android.os.SystemClock.elapsedRealtime() + timeoutMs
+        pendingGetReplies.add(safe)
+        browserExecutor.execute {
+            pendingGetReplies.remove(safe)
+            val remaining = deadline - android.os.SystemClock.elapsedRealtime()
+            if (remaining <= 0 || browserExecutor.isShutdown) {
+                mainHandler.post { safe.error(errorCode, "Request expired", null) }
+                return@execute
+            }
+            try {
+                val payload = fetch(remaining.toInt())
+                mainHandler.post { safe.success(payload) }
+            } catch (_: Exception) {
+                mainHandler.post { safe.error(errorCode, "Request failed", null) }
+            }
+        }
+    }
+
+    // This channel serves pages and covers only. A server accidentally
+    // returning an entire video must not fill the application's heap.
+    private fun readBrowserBody(input: java.io.InputStream): ByteArray = input.use { stream ->
+        val maxBytes = 16 * 1024 * 1024
+        val buffer = ByteArray(16 * 1024)
+        val output = java.io.ByteArrayOutputStream()
+        while (true) {
+            val count = stream.read(buffer)
+            if (count < 0) break
+            if (output.size() + count > maxBytes) throw java.io.IOException("Response too large")
+            output.write(buffer, 0, count)
+        }
+        output.toByteArray()
+    }
+
     private fun httpGet(
         rawUrl: String, headers: Map<String, String>, timeoutMs: Int
     ): Map<String, Any?> {
@@ -403,13 +436,12 @@ class MainActivity : FlutterActivity() {
                 }
             }
             activeTasks[id] = conn
+            if (browserExecutor.isShutdown) throw java.io.IOException("Browser closed")
             conn.connect()
             val code = conn.responseCode
-            val body = try {
-                conn.inputStream.bufferedReader().use { it.readText() }
-            } catch (_: Exception) {
-                conn.errorStream?.bufferedReader()?.use { it.readText() } ?: ""
-            }
+            val stream = if (code >= 400) conn.errorStream else conn.inputStream
+            val body = stream?.let { readBrowserBody(it).toString(Charsets.UTF_8) } ?: ""
+            if (browserExecutor.isShutdown) throw java.io.IOException("Browser closed")
             val cookieManager = CookieManager.getInstance()
             conn.headerFields.entries
                 .filter { it.key?.equals("Set-Cookie", ignoreCase = true) == true }
@@ -469,12 +501,13 @@ class MainActivity : FlutterActivity() {
                 }
             }
             activeTasks[id] = conn
+            if (browserExecutor.isShutdown) throw java.io.IOException("Browser closed")
             conn.connect()
             val code = conn.responseCode
             if (code !in 200..299) {
-                throw IllegalStateException("HTTP $code for $rawUrl")
+                throw IllegalStateException("HTTP $code")
             }
-            val body = conn.inputStream.use { it.readBytes() }
+            val body = readBrowserBody(conn.inputStream)
             if (body.isEmpty()) return body
             val keyBytes = aesKey?.toByteArray(Charsets.UTF_8)
             val ivBytes = aesIv?.toByteArray(Charsets.UTF_8)
@@ -483,7 +516,7 @@ class MainActivity : FlutterActivity() {
             ) {
                 return aesDecryptCbcNoPadding(body, keyBytes, ivBytes)
                     ?: throw IllegalStateException(
-                        "AES decrypt failed for $rawUrl"
+                        "Image decoding failed"
                     )
             }
             return body
@@ -532,7 +565,8 @@ class MainActivity : FlutterActivity() {
         File(dataDir, "no_backup").deleteRecursively()
     }
 
-    override fun onDestroy() {
+    private fun cancelBrowserRequests() {
+        browserExecutor.shutdownNow()
         activeRenderRequests.values.toList().forEach { it.cancel() }
         activeRenderRequests.clear()
         activeTasks.values.forEach { try { it.disconnect() } catch (_: Exception) {} }
@@ -547,6 +581,10 @@ class MainActivity : FlutterActivity() {
                 } catch (_: Exception) {}
             }
         }
+    }
+
+    override fun onDestroy() {
+        cancelBrowserRequests()
         executor.shutdownNow()
         super.onDestroy()
     }

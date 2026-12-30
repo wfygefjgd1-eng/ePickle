@@ -5,6 +5,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../utils/async_pool.dart';
 import '../utils/http_client.dart';
 import 'source_catalog.dart' show SiteDef;
 
@@ -307,6 +308,7 @@ class MirrorRanker {
     required int ms,
     DateTime? now,
   }) {
+    if (_wiping) return;
     final t = now ?? DateTime.now();
     final stats = _bySite.putIfAbsent(siteId, () => {});
     final st = stats.putIfAbsent(base, _MirrorStats.new);
@@ -334,9 +336,8 @@ class MirrorRanker {
   /// Background warm-up: probe every mirror whose site ranking is stale or
   /// has failures. Bounded to [probeConcurrency] concurrent HEADs TOTAL (not
   /// per site) so launch never opens dozens of sockets next to the first feed
-  /// load. HEADs are tiny — 8-wide keeps a 35-mirror catalog to ~5 quick
-  /// batches instead of 9 slow ones.
-  static const int probeConcurrency = 8;
+  /// load. Each free slot takes the next domain immediately.
+  static const int probeConcurrency = 4;
 
   /// Probe budget per site per warmup run (best first, then unknown/failing
   /// backups). Healthy backups keep their persisted score instead of being
@@ -355,8 +356,11 @@ class MirrorRanker {
   /// warmup would otherwise slip past the probing check and double-probe.
   bool _warmupEntered = false;
 
-  Future<void> warmup({List<SiteDef>? sites}) async {
-    if (probing.value || _warmupEntered) return;
+  Future<void> warmup({
+    List<SiteDef>? sites,
+    bool Function(String siteId)? shouldProbe,
+  }) async {
+    if (_wiping || probing.value || _warmupEntered) return;
     _warmupEntered = true;
     try {
       await load();
@@ -375,7 +379,7 @@ class MirrorRanker {
         return needsProbe(site.id, validBases: valid);
       }).toList();
       if (targets.isEmpty) return;
-    // Per-site queues, BEST MIRROR FIRST (ranked order), trimmed to what the
+    // Per-site queues, best mirror first (ranked order), trimmed to what the
     // run actually needs:
     // - the current best is re-measured so the primary's latency stays fresh;
     // - alive-and-healthy backups keep their persisted EWMA and are NOT
@@ -406,29 +410,22 @@ class MirrorRanker {
     if (queues.isEmpty) return;
     probing.value = true;
     try {
-      // Interleave ROUND-ROBIN ACROSS SITES: wave 0 probes the best mirror
-      // of every target, wave 1 the second entry of every queue, and so on.
-      // A site-first traversal would burst all mirrors of one host family at
-      // once (rate-limit bait); round-robin spreads each wave across
-      // different host families. The total concurrency gate stays exactly
-      // [probeConcurrency].
-      final gate = <Future<void>>[];
-      var wave = 0;
-      var more = true;
-      while (more) {
-        more = false;
-        for (var i = 0; i < queues.length; i++) {
-          if (wave >= queues[i].$2.length) continue;
-          more = true;
-          if (gate.length >= probeConcurrency) {
-            await Future.wait(gate);
-            gate.clear();
-          }
-          gate.add(_probeOne(queues[i].$1, queues[i].$2[wave]));
-        }
-        wave++;
-      }
-      await Future.wait(gate);
+      // Visit each site's first mirror before scheduling backups. A single
+      // slow HEAD must not delay the other sites in that round.
+      final probes = [
+        for (var wave = 0; wave < maxProbesPerSite; wave++)
+          for (final (id, bases) in queues)
+            if (wave < bases.length) (id, bases[wave]),
+      ];
+      await runBounded(
+        probes,
+        concurrency: probeConcurrency,
+        isCurrent: () => !_wiping,
+        run: (probe) async {
+          if (shouldProbe?.call(probe.$1) == false) return;
+          await _probeOne(probe.$1, probe.$2);
+        },
+      );
     } finally {
       probing.value = false;
       await _flushPersist();
@@ -469,6 +466,7 @@ class MirrorRanker {
           receiveTimeout: _probeReceiveTimeout,
         ),
       );
+      if (_wiping) return;
       var status = res.statusCode ?? 0;
       if (status >= 400) {
         try {
@@ -497,6 +495,7 @@ class MirrorRanker {
       _bySite[siteId]?[base]?.lastStatus = status;
       _schedulePersist();
     } catch (_) {
+      if (_wiping) return;
       // A dead connection often means the cached proxy went stale (proxy app
       // restarted / switched port). Clear the throttle so the next refresh
       // re-detects, then refresh immediately for the remaining probes.
@@ -509,7 +508,10 @@ class MirrorRanker {
   /// Stop late network responses from recreating cleared preferences.
   Future<void> stopForWipe() async {
     _wiping = true;
+    _probeDio?.close(force: true);
+    _probeDio = null;
     _persistTimer?.cancel();
+    await _loading;
     await _persistTail;
     _bySite.clear();
     _manualBase.clear();

@@ -7,6 +7,19 @@ import 'package:epickle/services/watch_history.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('playback and saved titles keep Chinese and episode numbers', () {
+    const item = VideoItem(url: 'https://fixture.test/a', title: '秋日');
+    expect(SavedVideo.playbackTitle(item, 'Autumn'), '秋日');
+    expect(SavedVideo.playbackTitle(item, '  HTTPS://fixture.test/a'), '秋日');
+    expect(SavedVideo.playbackTitle(item, '//fixture.test/a'), '秋日');
+    expect(SavedVideo.playbackTitle(item, ' 秋日 · 正片 '), '秋日 · 正片');
+    final episode = item.copyWith(episode: 2, title: '秋日 第 2 集');
+    expect(SavedVideo.playbackTitle(episode, '秋日'), '秋日 第 2 集');
+    expect(SavedVideo.playbackTitle(episode.copyWith(title: ''), '秋日'), '秋日');
+    expect(SavedVideo.playbackTitle(item.copyWith(title: item.url), null), '');
+    expect(SavedVideo.playbackTitle(item.copyWith(title: 'Autumn'), '秋日'), '秋日');
+  });
+
   test(
     'first-use reads once and persists concurrent changes in order',
     () async {
@@ -336,6 +349,99 @@ void main() {
         await next.load();
         expect(next.items.single.time!.toLocal(), now);
         expect(next.items.single.item.episode, 3);
+      },
+    );
+
+    test(
+      'reset removes pending snapshots and reports incomplete cleanup',
+      () async {
+        for (final name in ['watch_history_v1.json', 'liked_videos_v1.json']) {
+          await File('${dir.path}/$name').writeAsString('[]');
+          await File('${dir.path}/$name.pending').writeAsString('[]');
+        }
+        await WatchHistory.removeSavedFiles(dir);
+        expect(dir.listSync(), isEmpty);
+        await WatchHistory.removeSavedFiles(dir);
+        final blocked = await Directory(
+          '${dir.path}/watch_history_v1.json',
+        ).create();
+        final other = await File('${dir.path}/liked_videos_v1.json').create();
+        await expectLater(
+          WatchHistory.removeSavedFiles(dir),
+          throwsA(isA<FileSystemException>()),
+        );
+        expect(await other.exists(), isFalse);
+        await blocked.delete();
+      },
+    );
+
+    test('snapshots only change when their list changes', () async {
+      final empty = history.likes;
+      await history.load();
+      const raw = VideoItem(title: 'Sunrise', url: 'https://example.org/one');
+      await history.toggleLike(raw, siteId: 's');
+      final liked = history.likes;
+      expect(identical(liked, history.likes), isTrue);
+      expect(empty, isEmpty);
+      expect(() => liked.clear(), throwsUnsupportedError);
+      await history.record(raw, siteId: 's');
+      expect(history.likes, same(liked));
+      final viewed = history.items;
+      expect(viewed, same(history.items));
+      await history.translateTitle(liked.single.key, 'Sunrise', '日出');
+      expect(viewed.single.title, 'Sunrise');
+      expect(liked.single.title, 'Sunrise');
+      expect(history.likes.single.title, '日出');
+      expect(history.items.single.title, '日出');
+      final translated = history.items;
+      await history.toggleLike(raw, siteId: 's');
+      expect(history.items, same(translated));
+      expect(history.likes, isEmpty);
+      await history.clear();
+      expect(history.items, isEmpty);
+    });
+
+    test(
+      'large libraries survive background JSON and concurrent changes',
+      () async {
+        final file = File('${dir.path}/liked_videos_v1.json');
+        await file.writeAsString(
+          jsonEncode([
+            for (var i = 0; i < 600; i++)
+              {
+                'url': 'https://example.org/video/$i',
+                'siteId': 's',
+                'title': 'title $i',
+              },
+            {'url': ''},
+            {
+              'url': 'https://example.org/video/0',
+              'siteId': 's',
+              'title': 'duplicate',
+            },
+          ]),
+        );
+        final empty = history.likes;
+        await history.load();
+        expect(empty, isEmpty);
+        expect(history.likeCount, 600);
+        expect(history.likes.first.title, 'title 0');
+        final first = history.likes.first;
+        await Future.wait([
+          history.toggleLike(video),
+          history.translateTitle(first.key, first.title, '首项'),
+          history.toggleLike(history.likes.last.item, siteId: 's'),
+        ]);
+        final next = open();
+        await next.load();
+        expect(next.likeCount, 600);
+        expect(next.likes.first.title, video.title);
+        expect(next.likes[1].title, '首项');
+        expect(next.likes.last.title, 'title 598');
+        final changing = next.toggleLike(video);
+        await Future.wait([changing, next.wipeForExit()]);
+        expect(next.likes, isEmpty);
+        expect(dir.listSync(), isEmpty);
       },
     );
 

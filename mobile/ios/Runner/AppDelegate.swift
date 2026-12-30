@@ -250,28 +250,20 @@ import WebKit
     }
 
     let task = URLSession.shared.dataTask(with: request) { [weak self] data, response, error in
+      // Keep UTF-8 conversion off the UI thread. A native page fallback
+      // never needs to copy an entire media file to Flutter.
+      let tooLarge = (data?.count ?? 0) > 16 * 1024 * 1024
+      let body = tooLarge ? "" : (data.map { String(decoding: $0, as: UTF8.self) } ?? "")
       DispatchQueue.main.async {
         self?.browserTasks.removeValue(forKey: requestId)
-        if let error = error {
+        guard error == nil, !tooLarge, let http = response as? HTTPURLResponse else {
           result(FlutterError(
             code: "native_http_failed",
-            message: error.localizedDescription,
+            message: tooLarge ? "Response too large" : "Request failed",
             details: nil
           ))
           return
         }
-        guard let http = response as? HTTPURLResponse else {
-          result(FlutterError(
-            code: "native_http_invalid_response",
-            message: "Missing HTTP response",
-            details: nil
-          ))
-          return
-        }
-        // Lossy decode (mirrors Android readText): a strict UTF-8 decode of a
-        // GBK page used to yield "" — parsed fine on Android, zero streams
-        // on iOS for the same URL.
-        let body = data.map { String(decoding: $0, as: UTF8.self) } ?? ""
         var cookies: [String: String] = [:]
         let finalUrl = http.url ?? url
         HTTPCookieStorage.shared.cookies(for: finalUrl)?.forEach {
@@ -314,10 +306,10 @@ import WebKit
       // thread would jank the UI for the whole duration.
       var payload: Data?
       var failure: FlutterError?
-      if let error {
+      if error != nil || (data?.count ?? 0) > 16 * 1024 * 1024 {
         failure = FlutterError(
           code: "native_http_failed",
-          message: error.localizedDescription,
+          message: "Request failed or response too large",
           details: nil
         )
       } else if let http = response as? HTTPURLResponse,
@@ -331,11 +323,9 @@ import WebKit
           if let plain = self?.aesDecryptCBCNoPadding(body, key: key, iv: iv) {
             body = plain
           } else {
-            NSLog("[ePickle] AES decrypt failed for %@ (keyLen=%d ivLen=%d dataLen=%d)",
-                  url.absoluteString, keyHex.count, ivHex.count, body.count)
             failure = FlutterError(
               code: "native_http_decrypt_failed",
-              message: "AES decrypt failed for \(url.absoluteString)",
+              message: "Image decoding failed",
               details: nil
             )
           }
@@ -344,7 +334,7 @@ import WebKit
       } else {
         failure = FlutterError(
           code: "native_http_bad_response",
-          message: "Bad HTTP response for \(url.absoluteString)",
+          message: "Bad HTTP response",
           details: nil
         )
       }

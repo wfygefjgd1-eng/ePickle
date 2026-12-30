@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:provider/provider.dart';
@@ -15,6 +17,7 @@ import '../services/source_catalog.dart';
 import '../services/translator.dart';
 import '../services/xvideos_api.dart';
 import '../utils/playback_helpers.dart';
+import '../utils/request_scope.dart';
 import '../widgets/global_search_field.dart';
 import '../widgets/huangguo_cover.dart';
 import '../widgets/search_platform_bar.dart';
@@ -34,13 +37,20 @@ class SearchScreen extends StatefulWidget {
   State<SearchScreen> createState() => _SearchScreenState();
 }
 
-class _SearchScreenState extends State<SearchScreen> {
+class _SearchScreenState extends State<SearchScreen>
+    with WidgetsBindingObserver {
   final _controller = TextEditingController();
   final _focus = FocusNode();
 
   String _lastQuery = '';
   final _queryBySite = <String, String>{};
   int _searchGen = 0;
+  static const _maxSearchConcurrency = 6;
+  final _queued = <SiteDef>[];
+  final _nextPages = <String, Future<void>>{};
+  var _requests = RequestScope();
+  int _running = 0;
+  bool _paused = false;
   String? _activeSiteId;
   PageStorageBucket _positions = PageStorageBucket();
 
@@ -52,10 +62,9 @@ class _SearchScreenState extends State<SearchScreen> {
 
   static const _maxResultsPerSrc = 200;
 
-  List<SiteDef> _sites(LayoutSettings layout) => [
-    ...layout.enabledVideoSites,
-    ...layout.enabledLiveSites,
-  ].where((s) => s.ready && s.searchable).toList(growable: false);
+  List<SiteDef> _sites(LayoutSettings layout) => layout.visibleSites
+      .where((s) => s.ready && s.searchable)
+      .toList(growable: false);
 
   void _selectPlatform(String? id) {
     _unfocus();
@@ -63,6 +72,11 @@ class _SearchScreenState extends State<SearchScreen> {
   }
 
   void _resetResults() {
+    _requests.cancel('query changed');
+    _requests = RequestScope();
+    _queued.clear();
+    _nextPages.clear();
+    _running = 0;
     _positions = PageStorageBucket();
     _queryBySite.clear();
     _results.clear();
@@ -86,6 +100,7 @@ class _SearchScreenState extends State<SearchScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     final q = widget.initialQuery?.trim();
     if (q != null && q.isNotEmpty) {
       _controller.text = q;
@@ -97,9 +112,38 @@ class _SearchScreenState extends State<SearchScreen> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    ++_searchGen;
+    _queued.clear();
+    _requests.cancel('search closed');
     _focus.dispose();
     _controller.dispose();
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _paused = state != AppLifecycleState.resumed;
+    if (!_paused) _drainQueries(_searchGen);
+  }
+
+  // Release a slot as soon as any provider finishes. When the user selects
+  // a platform it should be next in line, even in a large custom catalog.
+  void _drainQueries(int gen) {
+    if (!mounted || _paused || gen != _searchGen) return;
+    while (_running < _maxSearchConcurrency && _queued.isNotEmpty) {
+      final priority = _queued.indexWhere((s) => s.id == _activeSiteId);
+      final site = _queued.removeAt(priority < 0 ? 0 : priority);
+      final query = _queryBySite[site.id]!;
+      _running++;
+      unawaited(
+        _searchOne(site, query, 1, replace: true, gen: gen).whenComplete(() {
+          if (!mounted || gen != _searchGen) return;
+          _running--;
+          _drainQueries(gen);
+        }),
+      );
+    }
   }
 
   void _unfocus() {
@@ -134,7 +178,7 @@ class _SearchScreenState extends State<SearchScreen> {
     final waiting = <SiteDef>[];
     void start(SiteDef site, String query) {
       _queryBySite[site.id] = query;
-      _searchOne(site, query, 1, replace: true, gen: gen);
+      _queued.add(site);
     }
 
     // Match the search form's language. Keep the original text for
@@ -146,13 +190,26 @@ class _SearchScreenState extends State<SearchScreen> {
       'yaofafa',
       'md91',
       'qinav',
-      'ro85',
       'papalah',
       'fangsung',
       'generic_vod',
     };
+    // 85RO serves an English index with our browser locale. Its index uses
+    // category adjectives (e.g. “Japanese”) rather than country names.
+    const categoryTerms = {
+      '日本': 'japanese',
+      '中国': 'chinese',
+      '中國': 'chinese',
+      '韩国': 'korean',
+      '韓國': 'korean',
+    };
     for (final site in sites) {
       final parser = site.parserId ?? site.id;
+      final categoryTerm = categoryTerms[q];
+      if (parser == 'ro85' && categoryTerm != null) {
+        start(site, categoryTerm);
+        continue;
+      }
       if (!needsTranslation || chinese.contains(parser)) {
         start(site, q);
         continue;
@@ -168,6 +225,7 @@ class _SearchScreenState extends State<SearchScreen> {
         waiting.add(site);
       }
     }
+    _drainQueries(gen);
     if (waiting.isEmpty) return;
     var translated = q;
     try {
@@ -179,6 +237,7 @@ class _SearchScreenState extends State<SearchScreen> {
     for (final site in waiting) {
       start(site, translated);
     }
+    _drainQueries(gen);
   }
 
   Future<List<VideoItem>> _fetchPage(SiteDef site, String query, int page) {
@@ -216,7 +275,7 @@ class _SearchScreenState extends State<SearchScreen> {
       });
     }
     try {
-      final list = await _fetchPage(site, query, page);
+      final list = await _requests.run(() => _fetchPage(site, query, page));
       if (!mounted || gen != _searchGen) return;
       final prev = _results[id] ?? [];
       final seen = <String>{
@@ -256,12 +315,20 @@ class _SearchScreenState extends State<SearchScreen> {
 
   Future<void> _loadMore(SiteDef site) async {
     final id = site.id;
+    final pending = _nextPages[id];
+    if (pending != null) return pending;
     if (_loading[id] == true || _lastQuery.isEmpty) return;
     if (_hasMore[id] == false) return;
     final next = (_page[id] ?? 1) + 1;
     final q = _queryBySite[id];
     if (q == null) return;
-    await _searchOne(site, q, next, replace: false, gen: _searchGen);
+    final request = _searchOne(site, q, next, replace: false, gen: _searchGen);
+    _nextPages[id] = request;
+    try {
+      await request;
+    } finally {
+      if (identical(_nextPages[id], request)) _nextPages.remove(id);
+    }
   }
 
   void _retry(SiteDef site) {
@@ -282,6 +349,8 @@ class _SearchScreenState extends State<SearchScreen> {
     final items = _results[site.id] ?? [];
     if (index < 0 || index >= items.length) return;
     final source = SearchSource.forSite(site);
+    final gen = _searchGen;
+    var delivered = items.length;
     _navLock = true;
     try {
       await Navigator.of(context).push(
@@ -302,11 +371,18 @@ class _SearchScreenState extends State<SearchScreen> {
                   // Keep the exact provider for history, likes and custom parsers.
                   site: site,
                   onLoadMore: () async {
-                    final before = (_results[site.id] ?? []).length;
-                    await _loadMore(site);
+                    if (!mounted || gen != _searchGen) return [];
+                    // The grid may already be paging while the player opens.
+                    // Deliver everything since its own snapshot exactly once.
+                    if ((_results[site.id]?.length ?? 0) <= delivered) {
+                      await _loadMore(site);
+                    }
+                    if (!mounted || gen != _searchGen) return [];
                     final all = _results[site.id] ?? [];
-                    if (all.length <= before) return const <VideoItem>[];
-                    return all.sublist(before);
+                    if (all.length <= delivered) return [];
+                    final extra = all.sublist(delivered);
+                    delivered = all.length;
+                    return extra;
                   },
                 ),
         ),
@@ -853,9 +929,13 @@ class _SearchScreenState extends State<SearchScreen> {
       live: site.kind == SiteKind.live,
       coverBuilder: drama ? huangGuoCover : null,
       onOpen: (i) => _openFeed(site, i),
-      resolveDuration: parser == 'fangsung'
-          ? (item) =>
-                context.read<GenericSiteApi>().resolveFeedDuration(site, item)
+      resolveDuration: GenericSiteApi.supportsFeedDuration(site)
+          ? (item) => _requests.run(
+              () => context.read<GenericSiteApi>().resolveFeedDuration(
+                site,
+                item,
+              ),
+            )
           : null,
       footer: footer,
       bottomPadding: MediaQuery.viewPaddingOf(context).bottom + 12,

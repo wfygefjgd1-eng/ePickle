@@ -37,8 +37,9 @@ class _PrivacyControlsState extends State<_PrivacyControls> {
 
   @override
   Widget build(BuildContext context) {
-    final history = context.watch<WatchHistory>();
-    final data = _showLikes ? history.likes : history.items;
+    final (ready, data) = context.select(
+      (WatchHistory h) => (h.ready, _showLikes ? h.likes : h.items),
+    );
     final colors = Theme.of(context).colorScheme;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -67,13 +68,11 @@ class _PrivacyControlsState extends State<_PrivacyControls> {
             },
           ),
         ),
-        if (!history.ready || data.isEmpty)
+        if (!ready || data.isEmpty)
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
             child: Text(
-              !history.ready
-                  ? '正在读取…'
-                  : (_showLikes ? '点按爱心，把视频或直播加入喜欢' : '暂无观看历史'),
+              !ready ? '正在读取…' : (_showLikes ? '点按爱心，把视频或直播加入喜欢' : '暂无观看历史'),
               textAlign: TextAlign.center,
               style: TextStyle(fontSize: 13, color: colors.onSurfaceVariant),
             ),
@@ -97,7 +96,7 @@ class _PrivacyControlsState extends State<_PrivacyControls> {
         ListTile(
           title: Text('清除痕迹并退出', style: TextStyle(color: colors.error)),
           trailing: Icon(Icons.delete_outline, color: colors.error),
-          onTap: () => _wipe(history),
+          onTap: () => _wipe(context.read<WatchHistory>()),
         ),
       ],
     );

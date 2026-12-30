@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:dio/dio.dart';
+import 'package:epickle/models/video_item.dart';
 import 'package:epickle/services/generic_site_api.dart';
 import 'package:epickle/services/huangguo_api.dart';
 import 'package:epickle/services/mirror_ranker.dart';
@@ -55,6 +56,241 @@ void main() {
     MirrorRanker.instance.reset();
   });
   tearDown(MirrorRanker.instance.reset);
+
+  test(
+    'TNAFlix keeps the eager first cover and lazy covers on their own rows',
+    () async {
+      final requests = _Requests(
+        (_) => const _Page('''
+      <div class="row video-list">
+        <div class="col-xs-6">
+          <a href="/a/trip/video123"><img src="/one.jpg" alt="First"></a>
+          <div class="thumb-icon max-quality">HD</div>
+          <div class="thumb-icon video-duration">01:03:45</div>
+          <a href="/a/trip/video123" class="video-title">First story</a>
+        </div>
+        <div class="col-xs-6">
+          <a href="/b/trip/video124" title=""><img src="/placeholder.gif" data-src="/two.jpg"></a>
+          <div class="thumb-icon video-duration">02:17</div>
+          <a href="/b/trip/video124" class="video-title">Second story</a>
+        </div>
+      </div>'''),
+      );
+      final items = await requests.api.fetchFeed(
+        _site('tnaflix'),
+        tagId: 'hot',
+      );
+      expect(items.map((e) => e.title), ['First story', 'Second story']);
+      expect(items.map((e) => e.thumb), [
+        'https://fixture.test/one.jpg',
+        'https://fixture.test/two.jpg',
+      ]);
+      expect(items.map((e) => e.duration), ['1:03:45', '2:17']);
+      expect(requests.sent, hasLength(1));
+    },
+  );
+
+  test(
+    'a missing QiAV label reads the HLS duration once, never a related card',
+    () async {
+      final requests = _Requests(
+        (request) => _Page(switch (request.uri.path) {
+          '/video/1.html' =>
+            '<meta property="video:duration" content=""><iframe src="/embed/1.html"></iframe><span class="note">59:59</span>',
+          '/embed/1.html' =>
+            '<video><source src="https://fixture.test/main.m3u8"></video>',
+          '/main.m3u8' =>
+            '#EXTM3U\n#EXTINF:64,\npart.ts\n#EXTINF:6,\ntail.ts\n#EXT-X-ENDLIST',
+          _ => throw StateError('unexpected route'),
+        }),
+      );
+      final api = requests.api;
+      final site = _site('qinav');
+      const item = VideoItem(
+        url: 'https://fixture.test/video/1.html',
+        title: '海边',
+      );
+      expect(
+        await api.resolveFeedDuration(site, item.copyWith(duration: '2:13')),
+        isNull,
+      );
+      expect(requests.sent, isEmpty);
+      final first = api.resolveFeedDuration(site, item);
+      expect(api.resolveFeedDuration(site, item), same(first));
+      expect(await first, '1:10');
+      expect(await api.resolveFeedDuration(site, item), '1:10');
+      expect(requests.sent, hasLength(3));
+    },
+  );
+
+  test(
+    'a single-quoted HLS URL cannot generate a second script fragment',
+    () async {
+      final requests = _Requests(
+        (_) => const _Page(
+          "<script>const url = 'https://fixture.test/a.m3u8?ts=42&v=2';</script>",
+        ),
+      );
+      final detail = await requests.api.getVideoDetail(
+        _site('qinav'),
+        'https://fixture.test/video/1.html',
+      );
+      expect(
+        detail.streams.single.url,
+        'https://fixture.test/a.m3u8?ts=42&v=2',
+      );
+    },
+  );
+
+  for (final code in [404, 410, 503]) {
+    test(
+      'missing duration distinguishes a gone playlist from HTTP $code',
+      () async {
+        final requests = _Requests(
+          (request) => request.uri.path == '/video/1.html'
+              ? const _Page(
+                  "<script>const u = 'https://fixture.test/file.m3u8';</script>",
+                )
+              : _Page('unavailable', code: code),
+        );
+        final api = requests.api;
+        final value = await api.resolveFeedDuration(
+          _site('qinav'),
+          const VideoItem(
+            url: 'https://fixture.test/video/1.html',
+            title: 'Clouds',
+          ),
+        );
+        expect(value, code == 503 ? null : '暂不可用');
+      },
+    );
+  }
+
+  test(
+    '85RO reads the active directory, never the shared header shelf',
+    () async {
+      final requests = _Requests(
+        (_) => const _Page('''
+      <div class="item"><a href="/v/77777.html" title="推荐">
+        <img src="/other.jpg"><span class="duration">9:00</span></a></div>
+      <div id="list_videos_common_videos_list_items">
+        <div class="item"><a href="/v/12345.html" title="本页内容">
+          <img data-original="/right.jpg"><span class="duration">7:08</span></a></div>
+      </div>'''),
+      );
+      final rows = await requests.api.fetchFeed(
+        _site('ro85'),
+        tagId: 'city',
+        page: 2,
+      );
+      expect(rows.single.title, '本页内容');
+      expect(rows.single.thumb, 'https://fixture.test/right.jpg');
+      expect(rows.single.duration, '7:08');
+      expect(requests.sent.single.uri.path, '/tags/city/2/');
+    },
+  );
+
+  test(
+    'xHamster hot follows the numbered path and reads the full video list',
+    () async {
+      Map<String, Object> card(int i) => {
+        'pageURL': '/videos/trip-$i',
+        'title': 'Lake $i',
+        'duration': 62,
+        'thumbURL': '/$i.jpg',
+      };
+      final data = jsonEncode({
+        'momentsList': {
+          'videoThumbProps': [card(80)],
+        },
+        'layoutPage': {
+          'videoListProps': {
+            'videoThumbProps': [for (int i = 0; i < 50; i++) card(i), card(49)],
+          },
+        },
+        'searchResult': {
+          'videoThumbProps': [card(90)],
+        },
+      });
+      final requests = _Requests(
+        (_) => _Page('<script>window.initials=$data;</script>'),
+      );
+      final rows = await requests.api.fetchFeed(
+        _site('xhamster'),
+        page: 2,
+        limit: 60,
+      );
+      expect(requests.sent.single.uri.path, '/2');
+      expect(rows, hasLength(50));
+      expect(rows.last.title, 'Lake 49');
+      expect(rows.last.duration, '1:02');
+      expect(rows.last.thumb, 'https://fixture.test/49.jpg');
+    },
+  );
+
+  test('category state and search state cannot be confused', () async {
+    final data = jsonEncode({
+      'trendingVideoListProps': {
+        'videoThumbProps': [
+          {
+            'pageURL': '/videos/night',
+            'title': 'Night',
+            'duration': 98,
+            'thumbURL': '/night.jpg',
+          },
+        ],
+      },
+      'searchResult': {
+        'videoThumbProps': [
+          {
+            'pageURL': '/videos/beach',
+            'title': 'Beach',
+            'duration': 99,
+            'thumbURL': '/beach.jpg',
+          },
+        ],
+      },
+    });
+    final requests = _Requests(
+      (_) => _Page('<script>window.initials=$data;</script>'),
+    );
+    final api = requests.api;
+    expect(
+      (await api.fetchFeed(_site('xhamster'), tagId: 'beach')).single.title,
+      'Night',
+    );
+    expect(
+      (await api.search(_site('xhamster'), 'beach')).single.title,
+      'Beach',
+    );
+    expect(requests.sent, hasLength(2));
+  });
+
+  test(
+    'a restricted home page cannot satisfy PH feeds, categories or search',
+    () async {
+      final requests = _Requests(
+        (_) => const _Page(
+          '''
+      <body class="sfw-page logged-out"><div id="singleFeedSection">
+      <a href="/view_video.php?viewkey=ignored" title="Beach">
+      <img src="/beach.jpg"><var class="duration">3:21</var></a></div></body>''',
+        ),
+      );
+      final ph = PhubApi(dio: requests.dio);
+      final blocked = throwsA(
+        isA<ScrapeException>().having(
+          (e) => e.message,
+          'message',
+          contains('受限首页'),
+        ),
+      );
+      await expectLater(ph.fetchCategory(1, page: 1, exclude: {}), blocked);
+      await expectLater(ph.search('beach'), blocked);
+      await expectLater(ph.fetchRecommend(maxUrls: 1), blocked);
+      expect(requests.sent, hasLength(3));
+    },
+  );
 
   test(
     'QinAV posts the original form and follows only the selected numeric tag and page',
@@ -357,6 +593,93 @@ void main() {
     );
     expect(await XvideosApi(dio: requests.dio).search('not found'), isEmpty);
     expect(requests.sent, hasLength(1));
+  });
+
+  test('Kiiroo uses online search rooms only and paginates the snapshot',
+      () async {
+    final requests = _Requests((r) => _Page(jsonEncode({
+          'models': [
+            {'username': 'unrelated', 'isOnline': true},
+          ],
+          'modelSearch': {
+            'searchString': 'kiiroo',
+            'models': [
+              {'username': 'offline_room', 'isOnline': false},
+              {'username': 'ad_room', 'isOnline': true, 'isRecommended': true},
+              for (var i = 0; i < 3; i++)
+                {'username': 'room_$i', 'isOnline': true},
+            ],
+          },
+        })));
+    final api = requests.api;
+    final site = SourceCatalog.stripchat;
+    final first = await api.fetchFeed(site, tagId: 'kiiroo', limit: 2);
+    final second = await api.fetchFeed(site, tagId: 'kiiroo', limit: 2, page: 2);
+    expect(first.map((i) => i.url.split('/').last), ['room_0', 'room_1']);
+    expect(second.single.url, endsWith('/room_2'));
+    expect([...first, ...second].every((i) => i.duration == 'LIVE'), isTrue);
+    expect(requests.sent.every((r) => r.uri.path == '/search/kiiroo'), isTrue);
+  });
+
+  test('Empty live results never fall through to links on a video page',
+      () async {
+    for (final type in ['chaturbate', 'stripchat']) {
+      final requests = _Requests((r) => const _Page(
+          '{"models":[],"rooms":[],"suggested":{"username":"ad_room","isOnline":true}}'));
+      final site = _site(type);
+      final items = await requests.api.fetchFeed(
+        site, tagId: type == 'chaturbate' ? 'female' : 'girls',
+      );
+      expect(items, isEmpty);
+      expect(requests.sent.every((r) => r.uri.path.startsWith('/api/') ||
+          r.uri.path.startsWith('/affiliates/api/')), isTrue);
+    }
+  });
+
+  test('Chaturbate uses one filtered page and excludes unrelated rooms',
+      () async {
+    final requests = _Requests((r) => const _Page('''
+        {"rooms":[{"username":"room_a","gender":"f","tags":["asian"]},
+        {"username":"rumor","gender":"f","tags":["misc"]},
+        {"username":"room_b","gender":"f","room_subject":"#asian"},
+        {"username":"elsewhere","gender":"c","tags":["asian"]}]}
+        '''));
+    final rooms = await requests.api.fetchFeed(
+      _site('chaturbate'),
+      tagId: 'asian',
+      page: 2,
+      exclude: {'https://fixture.test/room_a'},
+    );
+    expect(rooms.single.url, endsWith('/room_b'));
+    expect(requests.sent.single.uri.queryParameters['hashtags'], 'asian');
+    expect(requests.sent.single.uri.queryParameters['offset'], '40');
+  });
+
+  test('Chaturbate requires an actual HD label, not birthday or a username',
+      () async {
+    final requests = _Requests((r) {
+      if (r.uri.queryParameters['limit'] == '90') {
+        return const _Page('{"rooms":[{"username":"quality_room","room_subject":"Live 1080p!"}]}');
+      }
+      return const _Page('{"rooms":[{"username":"hd_channel","room_subject":"happy birthday!"}]}');
+    });
+    final api = requests.api;
+    final site = _site('chaturbate');
+    expect(SourceCatalog.chaturbateDirectoryTags.map((tag) => tag.id),
+        isNot(contains('hd')));
+    final rooms = await api.fetchFeed(site, tagId: 'hd');
+    expect(rooms.single.url, endsWith('/quality_room'));
+    expect(rooms.single.duration, 'LIVE');
+    expect(await api.fetchFeed(site, tagId: 'outdoor'), isEmpty);
+    int scans() => requests.sent.where(
+        (r) => r.uri.queryParameters['limit'] == '90' &&
+                !r.uri.queryParameters.containsKey('keywords')).length;
+    expect(scans(), 5);
+    expect(await api.fetchFeed(site, tagId: 'new'), isEmpty);
+    expect(scans(), 5);
+    api.cancelRequests();
+    expect(await api.fetchFeed(site, tagId: 'outdoor'), isEmpty);
+    expect(scans(), 10);
   });
 
   test(

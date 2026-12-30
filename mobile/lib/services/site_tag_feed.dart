@@ -86,6 +86,12 @@ class SiteTagFeed {
     'hardcore': 21,
   };
 
+  // Some providers return 46–52 rows on a single numbered page. Cropping
+  // at 40 silently drops the last rows before the next page is requested.
+  static int pageLimit(SiteDef site) =>
+      const {'xhamster', 'qinav', 'xnxx', 'tnaflix'}.contains(site.parserId ?? site.id)
+      ? 60 : 40;
+
   Future<List<VideoItem>> fetch(
     SiteDef site,
     SiteTag tag, {
@@ -130,7 +136,7 @@ class SiteTagFeed {
           site,
           tagId: tag.id,
           page: page,
-          limit: 40,
+          limit: pageLimit(site),
           exclude: exclude,
         );
     }

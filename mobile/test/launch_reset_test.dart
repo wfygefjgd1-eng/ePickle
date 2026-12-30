@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:epickle/widgets/launch_reset_card.dart';
 import 'package:epickle/services/launch_reset.dart';
@@ -47,6 +49,37 @@ void main() {
       (call) async => throw PlatformException(code: 'reset_failed'),
     );
     await expectLater(LaunchReset.prepare(), throwsA(isA<PlatformException>()));
+  });
+
+  test('joined resets share one pending deletion even after timeout', () async {
+    final gate = Completer<void>();
+    final started = Completer<void>();
+    messenger.setMockMethodCallHandler(LaunchReset.channel, (call) async {
+      calls.add(call.method);
+      if (!started.isCompleted) started.complete();
+      await gate.future;
+      return null;
+    });
+    final slow = LaunchReset.prepare(timeout: Duration.zero);
+    await expectLater(slow, throwsA(isA<TimeoutException>()));
+    await started.future;
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.containsKey('recent'), isTrue);
+    final first = LaunchReset.prepare();
+    final second = LaunchReset.prepare();
+    gate.complete();
+    expect(await Future.wait([first, second]), [true, true]);
+    expect(calls, ['resetOnLaunch']);
+    expect(prefs.containsKey('recent'), isFalse);
+  });
+
+  test('an unreadable reset option cannot silently erase user data', () async {
+    SharedPreferences.setMockInitialValues({LaunchReset.key: 'invalid'});
+    await expectLater(LaunchReset.prepare(), throwsStateError);
+    expect(calls, isEmpty);
+    await LaunchReset.save(false);
+    expect(await LaunchReset.prepare(), isFalse);
+    expect(calls, isEmpty);
   });
 
   testWidgets('reset control fits a narrow screen and does not wipe on tap', (

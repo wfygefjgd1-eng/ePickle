@@ -74,6 +74,9 @@ class LayoutSettings extends ChangeNotifier {
             .map((c) => c.site),
       ].where((s) => !isSiteHidden(s)).toList(growable: false);
 
+  /// Sources eligible for background network work, in user-defined order.
+  List<SiteDef> get visibleSites => [...enabledVideoSites, ...enabledLiveSites];
+
   SiteDef? get liveSite {
     final site = SourceCatalog.byId(_liveId);
     if (site?.ready == true && !isSiteHidden(site!)) return site;

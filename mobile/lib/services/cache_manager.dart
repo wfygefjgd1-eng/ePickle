@@ -46,19 +46,22 @@ class CacheManager {
 
   static Future<void> _runClearOnLaunch() async {
     try {
-      // Native: WKWebView cache + URLCache (cookies preserved).
-      await PrivacyWipe.clearLaunchCache();
-      // Dart side: flutter_cache_manager + temp directory.
-      await clearAllCache();
+      final cutoff = DateTime.now();
+      // Start both cleanups before thumbnails arrive. A mobile session may
+      // already be writing new temporary files by the time a scan reaches them.
+      await Future.wait([
+        PrivacyWipe.clearLaunchCache(),
+        clearAllCache(before: Platform.isWindows ? null : cutoff),
+      ]);
       debugPrint('ePickle: on-launch cache clear finished');
     } catch (e) {
-      debugPrint('ePickle: on-launch cache clear failed: $e');
+      debugPrint('ePickle: on-launch cache clear failed: ${e.runtimeType}');
     }
   }
 
   /// On launch: force one check (still throttled against concurrent runs).
   static Future<void> checkAndCleanIfNeeded({bool force = false}) {
-    final active = _activeCheck;
+    final active = _activeClearOnLaunch ?? _activeCheck;
     if (active != null) return active;
     final now = DateTime.now();
     if (!force) {
@@ -81,7 +84,8 @@ class CacheManager {
       final cacheSize = await _getCacheSizeInMB();
       if (cacheSize > _maxCacheSizeMB) {
         debugPrint(
-            'Cache size ${cacheSize.toStringAsFixed(0)}MB exceeds limit, cleaning...');
+          'Cache size ${cacheSize.toStringAsFixed(0)}MB exceeds limit, cleaning...',
+        );
         await _cleanCache();
         // 清理后测量值已变化，丢掉缓存让下次真实重算。
         _cachedSizeMB = null;
@@ -92,7 +96,7 @@ class CacheManager {
         );
       }
     } catch (e) {
-      debugPrint('Cache check failed: $e');
+      debugPrint('Cache check failed: ${e.runtimeType}');
     }
   }
 
@@ -122,8 +126,10 @@ class CacheManager {
       // stopping early here would silently under-count a huge dir and the
       // size cap could never fire. Early-out caps apply to the DELETE passes.
       int totalSize = 0;
-      await for (final entity
-          in tempDir.list(recursive: true, followLinks: false)) {
+      await for (final entity in tempDir.list(
+        recursive: true,
+        followLinks: false,
+      )) {
         if (entity is File) {
           try {
             totalSize += await entity.length();
@@ -147,8 +153,10 @@ class CacheManager {
 
       Future<void> deleteOlderThan(int days) async {
         int scanned = 0;
-        await for (final entity
-            in tempDir.list(recursive: true, followLinks: false)) {
+        await for (final entity in tempDir.list(
+          recursive: true,
+          followLinks: false,
+        )) {
           if (entity is File) {
             try {
               final stat = await entity.stat();
@@ -173,26 +181,44 @@ class CacheManager {
         await deleteOlderThan(3);
       }
     } catch (e) {
-      debugPrint('Cache cleanup failed: $e');
+      debugPrint('Cache cleanup failed: ${e.runtimeType}');
     }
   }
 
-  static Future<void> clearAllCache() async {
+  /// A first play immediately after a full reset cannot justify another
+  /// file tree walk. Keep the regular time and play-count limits thereafter.
+  static void markCleared() {
+    _lastCheck = DateTime.now();
+    _videosSinceCheck = 0;
+    _cachedSizeMB = null;
+    _cachedAt = null;
+  }
+
+  static Future<void> clearAllCache({DateTime? before}) async {
     try {
       await DefaultCacheManager().emptyCache();
       final tempDir = await _cacheRoot();
       int scanned = 0;
-      await for (final entity
-          in tempDir.list(recursive: true, followLinks: false)) {
+      await for (final entity in tempDir.list(
+        recursive: true,
+        followLinks: false,
+      )) {
         if (entity is File) {
           try {
-            await entity.delete();
+            if (before == null ||
+                (await entity.lastModified()).isBefore(before)) {
+              await entity.delete();
+            }
             scanned++;
             // 上限保护：与检查路径一致，异常目录不会无限阻塞。
             if (scanned >= 200000) break;
           } catch (_) {}
         }
       }
-    } catch (_) {}
+      markCleared();
+    } catch (_) {
+      _cachedSizeMB = null;
+      _cachedAt = null;
+    }
   }
 }

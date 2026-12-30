@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:math';
 
 import 'package:dio/dio.dart';
+import 'package:html/parser.dart' as html_parser;
 
 import '../models/video_item.dart';
 import '../utils/request_scope.dart';
@@ -18,8 +19,13 @@ class XvideosApi {
   static const _singleRequestTimeout = Duration(seconds: 10);
   // ---- Hoisted inline RegExp (precompiled once, reused per call/loop). ----
   static final _trailingSlashRe = RegExp(r'/$');
-  static final _cardBlockSplitRe =
-      RegExp(r'(?=<div[^>]+id="video_[^"]+")');
+  // /best uses video-thumb-* and puts the time after the second link.
+  // Split on the surrounding card, so deduplication doesn't discard its
+  // title and duration with the repeated link to the same video.
+  static final _cardBlockSplitRe = RegExp(
+    r'''(?=<div\b[^>]*?\sid\s*=\s*["']video(?:_|-thumb-)[^"']+["'])''',
+    caseSensitive: false,
+  );
   static final _videoHrefSplitRe = RegExp(
     r'(?=href="(?:https?://(?:www\.)?xvideos\.(?:com|es|net))?/video\.[a-zA-Z0-9]+/)',
   );
@@ -51,8 +57,29 @@ class XvideosApi {
   static final _htmlTagRe = RegExp(r'<[^>]+>');
   static final _whitespaceRe = RegExp(r'\s+');
   static final _trailingDurationRe = RegExp(r'\s+\d+\s*min\s*$');
-  static final _setTitleSingleQuoteRe = RegExp(r"setVideoTitle\('([^']*)'\)");
-  static final _setTitleDoubleQuoteRe = RegExp(r'setVideoTitle\("([^"]*)"\)');
+  static final _setTitleSingleQuoteRe =
+      RegExp(r"setVideoTitle\('((?:\\.|[^'\\])*)'\)");
+  static final _setTitleDoubleQuoteRe =
+      RegExp(r'setVideoTitle\("((?:\\.|[^"\\])*)"\)');
+  static final _siteTitleSuffix = RegExp(
+    r'\s+[-–—|]\s*xvideos(?:\.[a-z]+)?\s*$',
+    caseSensitive: false,
+  );
+  static final _entity = RegExp(
+    r'&(?:#\d{1,8}|#[xX][\da-fA-F]{1,8}|[a-zA-Z][\da-zA-Z]{1,31});',
+  );
+
+  static String _cleanTitle(String raw) {
+    // Decode real entities only once. Literal angle brackets are title
+    // content, not tags. Most titles need no HTML parsing at all.
+    var value = raw;
+    if (raw.contains('&') && _entity.hasMatch(raw)) {
+      final text = html_parser.parseFragment(raw.replaceAll('<', '&lt;')).text;
+      if (text != null && text.isNotEmpty) value = text;
+    }
+    return value.replaceAll(_whitespaceRe, ' ').trim();
+  }
+
   static final _pageTagTitleRe = RegExp(
     r'<title>([^<]+)</title>',
     caseSensitive: false,
@@ -436,7 +463,6 @@ class XvideosApi {
   List<VideoItem> _parseList(String html, Set<String> seen, {String? base}) {
     final itemBase = base ?? _base;
     final out = <VideoItem>[];
-    // Card blocks: id="video_XXXX" (hex id) or legacy numeric
     final blocks = html.split(_cardBlockSplitRe);
     Iterable<String> iterable;
     if (blocks.length > 1) {
@@ -501,12 +527,7 @@ class XvideosApi {
         if (slug.length >= 2) title = slug;
       }
       if (title == null || title.length < 2) continue;
-      title = title
-          .replaceAll('&#039;', "'")
-          .replaceAll('&amp;', '&')
-          .replaceAll('&quot;', '"')
-          .replaceAll(_whitespaceRe, ' ')
-          .trim();
+      title = _cleanTitle(title);
       // Strip trailing duration text accidentally captured in anchor body.
       title = title.replaceAll(_trailingDurationRe, '').trim();
       if (title.length < 2) continue;
@@ -591,7 +612,9 @@ class XvideosApi {
           .firstOrNull;
       return VideoDetail(
         url: url,
-        title: name is String && name.trim().isNotEmpty ? name.trim() : title,
+        title: name is String && name.trim().isNotEmpty
+            ? _cleanTitle(name)
+            : title,
         durationSec: unit(1) * 3600 + unit(2) * 60 + unit(3),
         thumb: thumb,
         streams: [StreamQuality(width: 0, height: height, url: link)],
@@ -604,14 +627,13 @@ class XvideosApi {
     final html = await _getHtml(url);
     final titleM = _setTitleSingleQuoteRe.firstMatch(html) ??
         _setTitleDoubleQuoteRe.firstMatch(html);
-    var title = titleM?.group(1) ?? '';
-    title = title
-        .replaceAll(r"\'", "'")
-        .replaceAll('&#039;', "'")
-        .replaceAll('&amp;', '&');
+    var title = _cleanTitle(
+      (titleM?.group(1) ?? '').replaceAll(r"\'", "'").replaceAll(r'\"', '"'),
+    );
     if (title.isEmpty) {
-      final t2 = _pageTagTitleRe.firstMatch(html);
-      title = (t2?.group(1) ?? url).split('-').first.trim();
+      final text = _pageTagTitleRe.firstMatch(html)?.group(1) ?? '';
+      title = _cleanTitle(text).replaceFirst(_siteTitleSuffix, '').trim();
+      if (title.isEmpty) title = url;
     }
 
     final streams = <StreamQuality>[];

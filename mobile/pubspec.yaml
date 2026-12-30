@@ -1,7 +1,7 @@
 name: epickle
 description: GaN, a multi-source video player for Android, iOS and Windows.
 publish_to: "none"
-version: 2.8.89+372
+version: 2.8.90+373
 
 environment:
   sdk: ">=3.12.0 <4.0.0"

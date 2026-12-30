@@ -17,7 +17,7 @@ String metadata(Map<String, dynamic> fields) =>
 String currentPage(Map<String, dynamic> fields) =>
     player + metadata({'@type': 'VideoObject', 'contentUrl': media, ...fields});
 
-Future<VideoDetail> detail(String html) {
+XvideosApi fixtureApi(String html) {
   final dio = Dio()
     ..interceptors.add(
       InterceptorsWrapper(
@@ -30,10 +30,126 @@ Future<VideoDetail> detail(String html) {
         ),
       ),
     );
-  return XvideosApi(dio: dio).getVideoDetail(page);
+  return XvideosApi(dio: dio);
 }
 
+Future<VideoDetail> detail(String html) =>
+    fixtureApi(html).getVideoDetail(page);
+
+String rankedCard(String id, String title, String duration) =>
+    """
+  <div id="video-thumb-$id" class="thumb-block video" data-video="{}">
+    <div class="thumb">
+      <a class="thumb-link" href="/video.$id/short-slug" aria-label="Watch">
+        <picture><img src="https://fixture.test/blank.gif"
+          data-src="https://fixture.test/$id.jpg" alt="$title"></picture>
+      </a>
+    </div>
+    <div class="thumb-under">
+      <div class="title" title="$title">
+        <a href="/video.$id/short-slug" target="_blank">$title</a>
+      </div>
+      <span class="duration-container">$duration</span>
+    </div>
+  </div>""";
+
 void main() {
+  test(
+    'ranking page keeps separate cover and title links in one card',
+    () async {
+      final api = fixtureApi(
+        [
+          rankedCard(
+            'aa',
+            'Coast &amp; city',
+            '<span class="duration">17 min</span>',
+          ),
+          rankedCard(
+            'bb',
+            'Coast trail',
+            '<span class="duration">43 sec</span>',
+          ),
+        ].join(),
+      );
+      final result = await api.fetchFeed(limit: 40, maxUrls: 1);
+      final cards = {for (final item in result) item.viewkey: item};
+      expect(cards, hasLength(2));
+      expect(cards['aa']!.duration, '17 min');
+      expect(cards['aa']!.title, 'Coast & city');
+      expect(cards['aa']!.thumb, 'https://fixture.test/aa.jpg');
+      expect(cards['bb']!.duration, '43 sec');
+      expect(cards['bb']!.title, 'Coast trail');
+      expect(cards['bb']!.thumb, 'https://fixture.test/bb.jpg');
+    },
+  );
+
+  test(
+    'mixed ranking and classic cards isolate missing and duplicate data',
+    () async {
+      final api = fixtureApi(
+        [
+          rankedCard('aa', 'Coast trail', ''),
+          """
+        <div id="video_bb" class="frame-block thumb-block">
+          <a href="/video.bb/another"><img data-src="https://fixture.test/bb.jpg"></a>
+          <p class="title"><a href="/video.bb/another" title="Coast classic">Coast classic
+            <span class="duration">8 min</span></a></p>
+        </div>""",
+          rankedCard(
+            'cc',
+            'A different topic',
+            '<span class="duration">3 min</span>',
+          ),
+          rankedCard(
+            'bb',
+            'Coast duplicate',
+            '<span class="duration">45 min</span>',
+          ),
+        ].join(),
+      );
+      final matches = await api.search('coast');
+      expect(matches.map((item) => item.viewkey), ['aa', 'bb']);
+      expect(matches.map((item) => item.duration), ['-', '8 min']);
+      expect(matches.last.thumb, 'https://fixture.test/bb.jpg');
+      final unseen = await api.fetchFeed(maxUrls: 1, exclude: {'aa', 'cc'});
+      expect(unseen.single.title, 'Coast classic');
+    },
+  );
+
+  test('entity decoding keeps literal text and hyphenated page titles', () async {
+    final cards = await fixtureApi(
+      rankedCard(
+        'dd',
+        'Coast &#x2014; &quot;Part-2&quot; &amp;amp; &#39;Dawn&#39;',
+        '<span class="duration">8 min</span>',
+      ),
+    ).fetchFeed(maxUrls: 1);
+    expect(cards.single.title, "Coast — \"Part-2\" &amp; 'Dawn'");
+    final fallback = await detail(
+      '<title>Part-2 - Coast &#8211; Bay - XVIDEOS.COM</title>${currentPage({})}',
+    );
+    expect(fallback.title, 'Part-2 - Coast – Bay');
+    final structured = await detail(
+      currentPage({'name': 'Map <A> &amp; Trail &#x1f30a;'}),
+    );
+    expect(structured.title, 'Map <A> & Trail 🌊');
+  });
+
+  test('legacy titles retain escaped quotes', () async {
+    const stream =
+        "html5player.setVideoHLS('https://fixture.test/master.m3u8');";
+    final single = await detail(
+      r"html5player.setVideoTitle('It\'s a walk');"
+      '$stream',
+    );
+    final double = await detail(
+      r'html5player.setVideoTitle("Day \"two\"");'
+      '$stream',
+    );
+    expect(single.title, "It's a walk");
+    expect(double.title, 'Day "two"');
+  });
+
   test(
     'current player reads the published video, duration and poster list',
     () async {

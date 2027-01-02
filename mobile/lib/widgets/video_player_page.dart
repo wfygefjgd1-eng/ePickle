@@ -149,16 +149,17 @@ class _VideoPlayerPageState extends State<VideoPlayerPage> {
       return '$min:$ss';
     }
 
-    setState(() {
-      _dragTargetPosition = clampedPos;
-      if (deltaSec > 0) {
-        _seekPreviewText = '+$deltaSec秒 → ${formatTime(clampedPos)}';
-      } else if (deltaSec < 0) {
-        _seekPreviewText = '$deltaSec秒 → ${formatTime(clampedPos)}';
-      } else {
-        _seekPreviewText = formatTime(clampedPos);
-      }
-    });
+    _dragTargetPosition = clampedPos;
+    final nextText = deltaSec > 0
+        ? '+$deltaSec秒 → ${formatTime(clampedPos)}'
+        : (deltaSec < 0
+              ? '$deltaSec秒 → ${formatTime(clampedPos)}'
+              : formatTime(clampedPos));
+    if (nextText != _seekPreviewText) {
+      setState(() {
+        _seekPreviewText = nextText;
+      });
+    }
     widget.onSeekPreview(ratio);
   }
 

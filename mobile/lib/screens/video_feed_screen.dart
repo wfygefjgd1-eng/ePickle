@@ -33,6 +33,7 @@ import '../utils/playback_helpers.dart';
 import '../widgets/player_settings_sheet.dart';
 import '../widgets/stripchat_live_view.dart';
 import '../widgets/video_player_page.dart';
+import '../utils/url_text.dart';
 
 export '../models/feed_kind.dart';
 
@@ -75,6 +76,7 @@ class VideoFeedScreenState extends State<VideoFeedScreen>
         VideoFeedKind.zhong => 'mitao',
         _ => 'pornhub',
       };
+  static final _stripchatRoomRe = RegExp(r'^[a-zA-Z0-9_-]{3,60}$');
   final List<VideoItem> _items = [];
   final Set<String> _seen = {};
   late final PageController _pageCtrl;
@@ -288,7 +290,7 @@ class VideoFeedScreenState extends State<VideoFeedScreen>
   Map<String, String> _buildHeaders() {
     final site = widget.site;
     if (site != null) {
-      final base = site.primaryHost.replaceAll(RegExp(r'/$'), '');
+      final base = site.primaryHost.withoutTrailingSlash;
       return AppHttpHeaders.forMediaUrl(null, pageUrl: base);
     }
     switch (widget.kind) {
@@ -1477,7 +1479,7 @@ class VideoFeedScreenState extends State<VideoFeedScreen>
               .toList() ??
           const <String>[];
       final room = roomSegments.isEmpty ? null : roomSegments.last;
-      if (room == null || !RegExp(r'^[a-zA-Z0-9_-]{3,60}$').hasMatch(room)) {
+      if (room == null || !_stripchatRoomRe.hasMatch(room)) {
         setState(() {
           _pageLoading = false;
           _browserLiveUrl = null;

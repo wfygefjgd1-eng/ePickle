@@ -25,6 +25,7 @@ import '../utils/playback_helpers.dart';
 import '../widgets/global_search_field.dart';
 import '../widgets/home_platforms.dart';
 import '../widgets/player_settings_sheet.dart';
+import '../utils/url_text.dart';
 import 'huangguo_web_page.dart';
 import 'langmei_page.dart';
 import 'search_screen.dart';
@@ -629,7 +630,7 @@ class _HomePageState extends State<HomePage>
       }
       return;
     }
-    final normalized = value.replaceAll(RegExp(r'/$'), '');
+    final normalized = value.withoutTrailingSlash;
     await ranker.setManualBasePersisted(site.id, normalized);
     if (mounted) setState(() {});
   }

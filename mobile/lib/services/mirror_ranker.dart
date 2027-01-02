@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../utils/async_pool.dart';
 import '../utils/http_client.dart';
+import '../utils/url_text.dart';
 import 'source_catalog.dart' show SiteDef;
 
 /// Per-site mirror ranking: remembers which mirror domain is fastest for the
@@ -62,7 +63,7 @@ class MirrorRanker {
   /// Pin [base] for [siteId] for the rest of this app session. Ignored later
   /// if the base is no longer part of the site's mirror list.
   void setManualBase(String siteId, String base) {
-    _manualBase[siteId] = base.replaceAll(RegExp(r'/$'), '');
+    _manualBase[siteId] = base.withoutTrailingSlash;
   }
 
   /// Back to auto-ranking (fastest known mirror) for [siteId].
@@ -77,17 +78,17 @@ class MirrorRanker {
   bool isSiteDown(SiteDef site) {
     final stats = _bySite[site.id];
     if (stats == null || stats.isEmpty) return false;
+    final manual = manualBase(site.id);
     final mirrors = <String>[
       ...site.mirrors,
       // 手动覆盖域名健康时不算 down，即使目录镜像全挂。
-      if (manualBase(site.id) != null &&
-          !site.mirrors.any((m) =>
-              m.replaceAll(RegExp(r'/$'), '') == manualBase(site.id)))
-        manualBase(site.id)!,
+      if (manual != null &&
+          !site.mirrors.any((m) => m.withoutTrailingSlash == manual))
+        manual,
     ];
     if (mirrors.isEmpty) return false;
     for (final raw in mirrors) {
-      final st = stats[raw.replaceAll(RegExp(r'/$'), '')];
+      final st = stats[raw.withoutTrailingSlash];
       if (st == null) return false;
       if (st.failStreak == 0) return false;
     }
@@ -168,7 +169,7 @@ class MirrorRanker {
             if (base.trim().isEmpty) return;
             _manualBase.putIfAbsent(
               siteId,
-              () => base.replaceAll(RegExp(r'/$'), ''),
+              () => base.withoutTrailingSlash,
             );
           });
         }
@@ -213,10 +214,10 @@ class MirrorRanker {
     if (overrideRaw == null) return ranked;
     // Normalize so an override stored with/without a trailing slash still
     // matches a catalog entry that may carry one.
-    final normalized = overrideRaw.replaceAll(RegExp(r'/$'), '');
+    final normalized = overrideRaw.withoutTrailingSlash;
     String? override;
     for (final base in ranked) {
-      if (base.replaceAll(RegExp(r'/$'), '') == normalized) {
+      if (base.withoutTrailingSlash == normalized) {
         override = base;
         break;
       }
@@ -241,7 +242,7 @@ class MirrorRanker {
       // Stats are keyed by the stripped base; catalog entries may carry a
       // trailing slash — normalize both sides so ranking can never silently
       // miss a mirror.
-      final st = stats[base.replaceAll(RegExp(r'/$'), '')];
+      final st = stats[base.withoutTrailingSlash];
       final double score;
       if (st != null && st.isFailing) {
         score = _failingTier + i;
@@ -266,11 +267,11 @@ class MirrorRanker {
   /// single-mirror and custom sites.
   String preferredBase(SiteDef site) {
     final ranked = rankedMirrors(site);
-    if (ranked.isNotEmpty) return ranked.first.replaceAll(RegExp(r'/$'), '');
+    if (ranked.isNotEmpty) return ranked.first.withoutTrailingSlash;
     if (site.mirrors.isNotEmpty) {
-      return site.mirrors.first.replaceAll(RegExp(r'/$'), '');
+      return site.mirrors.first.withoutTrailingSlash;
     }
-    return site.primaryHost.replaceAll(RegExp(r'/$'), '');
+    return site.primaryHost.withoutTrailingSlash;
   }
 
   /// True when a site should be re-probed: never measured, has any recent
@@ -309,9 +310,10 @@ class MirrorRanker {
     DateTime? now,
   }) {
     if (_wiping) return;
+    final key = base.withoutTrailingSlash;
     final t = now ?? DateTime.now();
     final stats = _bySite.putIfAbsent(siteId, () => {});
-    final st = stats.putIfAbsent(base, _MirrorStats.new);
+    final st = stats.putIfAbsent(key, _MirrorStats.new);
     if (ok) {
       st.successes++;
       st.recordLatency(ms.toDouble());
@@ -330,7 +332,7 @@ class MirrorRanker {
   /// does when both its HEAD and confirming GET answered 4xx.
   @visibleForTesting
   void debugSetLastStatus(String siteId, String base, int status) {
-    _bySite[siteId]?[base]?.lastStatus = status;
+    _bySite[siteId]?[base.withoutTrailingSlash]?.lastStatus = status;
   }
 
   /// Background warm-up: probe every mirror whose site ranking is stale or
@@ -371,11 +373,11 @@ class MirrorRanker {
       await AppHttpClient.refreshSystemProxy();
       final targets = (sites ?? const <SiteDef>[]).where((site) {
         final valid = <String>{
-          site.primaryHost.replaceAll(RegExp(r'/$'), ''),
-          for (final m in site.mirrors) m.replaceAll(RegExp(r'/$'), ''),
+          site.primaryHost.withoutTrailingSlash,
+          for (final m in site.mirrors) m.withoutTrailingSlash,
         };
         final manual = manualBase(site.id);
-        if (manual != null) valid.add(manual.replaceAll(RegExp(r'/$'), ''));
+        if (manual != null) valid.add(manual.withoutTrailingSlash);
         return needsProbe(site.id, validBases: valid);
       }).toList();
       if (targets.isEmpty) return;
@@ -398,7 +400,7 @@ class MirrorRanker {
       final queue = <String>[];
       for (var i = 0; i < ranked.length; i++) {
         if (queue.length >= maxProbesPerSite) break;
-        final base = ranked[i].replaceAll(RegExp(r'/$'), '');
+        final base = ranked[i].withoutTrailingSlash;
         if (base.isEmpty) continue;
         final st = stats[base];
         final healthy = st != null && st.successes > 0 && st.failStreak == 0;
@@ -450,7 +452,7 @@ class MirrorRanker {
   /// ([_blockedTier]) so it can no longer win the first round on
   /// raw HEAD latency and send the player to a domain that cannot play.
   Future<void> _probeOne(String siteId, String raw) async {
-    final base = raw.replaceAll(RegExp(r'/$'), '');
+    final base = raw.withoutTrailingSlash;
     final sw = Stopwatch()..start();
     try {
       final dio = _probeDio ??= AppHttpClient.create(

@@ -175,6 +175,8 @@ class NativeBrowserHttp {
     }
   }
 
+  static Dio? _winBytesDio;
+
   /// Native GET returning raw binary bytes (URLSession), for image/CDN hosts
   /// that reject Dart HttpClient's TLS stack. Same cookie/session as `get`.
   /// When [aesKeyHex]/[aesIvHex] are given the native side decrypts the body
@@ -188,16 +190,20 @@ class NativeBrowserHttp {
     String? aesIvHex,
   }) async {
     if (Platform.isWindows) {
-      final client = AppHttpClient.create(
-        headers: headers,
-        connectTimeout: timeout,
-        receiveTimeout: timeout,
-      );
+      if (RequestScope.currentCancelled || timeout <= Duration.zero) {
+        return null;
+      }
+      final client = _winBytesDio ??= AppHttpClient.create();
       try {
         final response = await client
             .get<List<int>>(
               url,
-              options: Options(responseType: ResponseType.bytes),
+              options: Options(
+                headers: headers,
+                responseType: ResponseType.bytes,
+                sendTimeout: timeout,
+                receiveTimeout: timeout,
+              ),
             )
             .timeout(timeout);
         final data = Uint8List.fromList(response.data ?? const []);
@@ -219,8 +225,6 @@ class NativeBrowserHttp {
         return output;
       } catch (_) {
         return null;
-      } finally {
-        client.close(force: true);
       }
     }
     try {

@@ -32,6 +32,7 @@ import '../utils/playback_helpers.dart';
 import '../widgets/video_like_button.dart';
 import '../widgets/player_settings_sheet.dart';
 import '../widgets/stripchat_live_view.dart';
+import '../utils/url_text.dart';
 
 /// Which backend to use for detail / headers.
 enum SearchSource {
@@ -264,7 +265,7 @@ class _SearchFeedScreenState extends State<SearchFeedScreen>
             (_settings?.huangguoDomain ??
                     s?.primaryHost ??
                     HuangGuoApi.defaultBase)
-                .replaceAll(RegExp(r'/$'), '');
+                .withoutTrailingSlash;
         return {
           ...AppHttpHeaders.forMediaUrl(null, pageUrl: base),
           'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8',
@@ -272,7 +273,7 @@ class _SearchFeedScreenState extends State<SearchFeedScreen>
       case SearchSource.langmei:
         final s = widget.site;
         if (s != null) {
-          final base = s.primaryHost.replaceAll(RegExp(r'/$'), '');
+          final base = s.primaryHost.withoutTrailingSlash;
           return {
             ...AppHttpHeaders.forMediaUrl(null, pageUrl: base),
             'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8',
@@ -282,7 +283,7 @@ class _SearchFeedScreenState extends State<SearchFeedScreen>
       case SearchSource.generic:
         final s = widget.site;
         if (s != null) {
-          final base = s.primaryHost.replaceAll(RegExp(r'/$'), '');
+          final base = s.primaryHost.withoutTrailingSlash;
           return AppHttpHeaders.forMediaUrl(null, pageUrl: base);
         }
         return AppHttpHeaders.browser;
@@ -2187,16 +2188,17 @@ class _SearchFeedScreenState extends State<SearchFeedScreen>
       return '$min:${sec.toString().padLeft(2, '0')}';
     }
 
-    setState(() {
-      _dragTargetPosition = clampedPos;
-      if (deltaSec > 0) {
-        _seekPreviewText = '+$deltaSec秒 → ${formatTime(clampedPos)}';
-      } else if (deltaSec < 0) {
-        _seekPreviewText = '$deltaSec秒 → ${formatTime(clampedPos)}';
-      } else {
-        _seekPreviewText = formatTime(clampedPos);
-      }
-    });
+    _dragTargetPosition = clampedPos;
+    final nextText = deltaSec > 0
+        ? '+$deltaSec秒 → ${formatTime(clampedPos)}'
+        : (deltaSec < 0
+              ? '$deltaSec秒 → ${formatTime(clampedPos)}'
+              : formatTime(clampedPos));
+    if (nextText != _seekPreviewText) {
+      setState(() {
+        _seekPreviewText = nextText;
+      });
+    }
     _onSeekPreview(ratio);
   }
 

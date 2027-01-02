@@ -193,10 +193,15 @@ class LangmeiApi {
     return _decrypt(cfg, body);
   }
 
+  static final _reWhitespace = RegExp(r'\s');
+
   /// base64 → iv(16) + AES-256-CBC(PKCS7) → UTF-8 JSON。
   static dynamic _decrypt(LangmeiSiteConfig cfg, String b64) {
-    final normalized =
-        b64.trim().replaceAll(RegExp(r'\s'), '').replaceAll('-', '+').replaceAll('_', '/');
+    final normalized = b64
+        .trim()
+        .replaceAll(_reWhitespace, '')
+        .replaceAll('-', '+')
+        .replaceAll('_', '/');
     final all = base64.decode(normalized);
     if (all.length <= 16 || all.length % 16 != 0) {
       throw const FormatException('langmei: bad payload length');

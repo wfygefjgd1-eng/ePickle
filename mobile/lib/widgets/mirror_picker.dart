@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../services/mirror_ranker.dart';
 import '../services/source_catalog.dart';
 import '../utils/playback_helpers.dart';
+import '../utils/url_text.dart';
 
 /// 站点目录页右上角的域名选择面板。
 ///
@@ -13,7 +14,7 @@ Future<void> showMirrorPickerSheet(BuildContext context, SiteDef site) async {
   final ranker = MirrorRanker.instance;
   final currentManual = ranker.manualBase(site.id);
   final mirrors = site.mirrors;
-  String normalize(String b) => b.replaceAll(RegExp(r'/$'), '');
+  String normalize(String b) => b.withoutTrailingSlash;
 
   final picked = await showModalBottomSheet<String>(
     context: context,

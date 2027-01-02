@@ -29,6 +29,8 @@ class SiteLogo extends StatelessWidget {
   Widget build(BuildContext context) {
     if (local) return _Letter(site: site, size: size);
     final url = _faviconUrl;
+    final dpr = MediaQuery.devicePixelRatioOf(context);
+    final decodeWidth = (size * dpr).round().clamp(1, 128);
     return ClipRRect(
       borderRadius: BorderRadius.circular(size * 0.22),
       child: Container(
@@ -41,6 +43,7 @@ class SiteLogo extends StatelessWidget {
                 imageUrl: url,
                 width: size,
                 height: size,
+                memCacheWidth: decodeWidth,
                 fit: BoxFit.cover,
                 fadeInDuration: const Duration(milliseconds: 150),
                 placeholder: (_, __) => _Letter(site: site, size: size),

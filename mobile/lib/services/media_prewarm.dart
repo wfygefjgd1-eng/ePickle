@@ -6,6 +6,7 @@ import 'package:video_player/video_player.dart';
 import '../models/video_item.dart';
 import '../utils/http_headers.dart';
 import '../utils/playback_helpers.dart';
+import '../utils/url_text.dart';
 import 'source_catalog.dart';
 
 /// One pre-warmed decoder: a paused, muted player for a site card's first
@@ -115,7 +116,7 @@ class MediaPrewarm with WidgetsBindingObserver {
         httpHeaders: {
           ...AppHttpHeaders.forMediaUrl(
             null,
-            pageUrl: site.primaryHost.replaceAll(RegExp(r'/$'), ''),
+            pageUrl: site.primaryHost.withoutTrailingSlash,
           ),
           ...AppHttpHeaders.forMediaUrl(
             stream.url,

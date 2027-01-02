@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../models/feed_kind.dart';
+import '../utils/url_text.dart';
 
 /// Built-in site directory. Adapters fill data later; PH / X / zhong already wired.
 enum SiteKind { video, live }
@@ -66,7 +67,7 @@ class SiteDef {
       mirrors.isNotEmpty ? mirrors.first : 'https://example.com';
 
   factory SiteDef.customFromUrl(String url, {String parserId = 'generic_vod'}) {
-    final u = url.trim().replaceAll(RegExp(r'/$'), '');
+    final u = url.trim().withoutTrailingSlash;
     final uri = Uri.tryParse(u);
     final host = uri?.host ?? u;
     final displayName = uri == null

@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:math';
 
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart' show compute;
 import 'package:html/dom.dart';
 import 'package:html/parser.dart' as html_parser;
 
@@ -471,7 +472,7 @@ class PhubApi {
         );
         for (final html in pages) {
           if (html == null) continue;
-          results.addAll(_parseVideoListHtml(html, seen));
+          results.addAll(await _parseVideoListHtml(html, seen));
           if (results.length >= limit) break;
         }
         // Enough for first paint — stop early.
@@ -519,7 +520,7 @@ class PhubApi {
       '$_primaryHost/video?c=$id&page=$page',
       endOn404: page > 1,
     );
-    return _parseVideoListHtml(html, {...exclude}).take(40).toList();
+    return (await _parseVideoListHtml(html, {...exclude})).take(40).toList();
   }
 
   static final _searchList = RegExp(
@@ -540,7 +541,7 @@ class PhubApi {
     final body = marker != null && end >= 0
         ? html.substring(marker.start, end + 5)
         : html;
-    final items = _parseVideoListHtml(body, <String>{});
+    final items = await _parseVideoListHtml(body, <String>{});
     return SearchMatch(query).order(items, literalOnly: true);
   }
 
@@ -670,7 +671,15 @@ class PhubApi {
     }
   }
 
-  List<VideoItem> _parseVideoListHtml(String html, Set<String> seen) {
+  static const _domIsolateThreshold = 32 * 1024;
+
+  static List<VideoItem> _parseViaDomIsolate(String html) =>
+      _parseViaDom(html, <String>{});
+
+  Future<List<VideoItem>> _parseVideoListHtml(
+    String html,
+    Set<String> seen,
+  ) async {
     // Chunk-based parser is the fast primary; the DOM pass backfills thumbs
     // the chunk pass missed (data-* attributes change often) and adds items
     // only it could see.
@@ -682,7 +691,9 @@ class PhubApi {
     // missed. Both are exceptional; the fast path covers the vast majority.
     final needsDom = results.isEmpty || results.any((e) => e.thumb == null);
     if (!needsDom) return results;
-    final domItems = _parseViaDom(html, <String>{});
+    final domItems = html.length >= _domIsolateThreshold
+        ? await compute(_parseViaDomIsolate, html, debugLabel: 'phub-dom')
+        : _parseViaDom(html, <String>{});
     final byVk = <String, VideoItem>{for (final d in domItems) d.viewkey: d};
     for (var i = 0; i < results.length; i++) {
       final item = results[i];
@@ -805,7 +816,7 @@ class PhubApi {
     return ph?.group(0);
   }
 
-  List<VideoItem> _parseViaDom(String html, Set<String> seen) {
+  static List<VideoItem> _parseViaDom(String html, Set<String> seen) {
     final doc = html_parser.parse(html);
     final results = <VideoItem>[];
     final anchors = doc.querySelectorAll('a[href*="view_video.php?viewkey="]');
@@ -844,7 +855,7 @@ class PhubApi {
     return results;
   }
 
-  String? _extractThumbFromDom(Element a) {
+  static String? _extractThumbFromDom(Element a) {
     final img = a.querySelector('img');
     if (img != null) {
       final t = img.attributes['data-src'] ??
@@ -897,7 +908,7 @@ class PhubApi {
     return t;
   }
 
-  int? _durationToSeconds(String dur) {
+  static int? _durationToSeconds(String dur) {
     try {
       final parts = dur.split(':').map(int.parse).toList();
       if (parts.length == 2) return parts[0] * 60 + parts[1];

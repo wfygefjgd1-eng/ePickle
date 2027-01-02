@@ -1500,7 +1500,7 @@ class GenericSiteApi {
         timeout: const Duration(seconds: 8),
       );
       if (body.contains('#EXT-X-STREAM-INF')) {
-        final lines = body.split(RegExp(r'\r?\n'));
+        final lines = LineSplitter.split(body).toList(growable: false);
         String? variant;
         var bestBw = -1;
         for (var i = 0; i < lines.length; i++) {
@@ -3205,17 +3205,8 @@ class GenericSiteApi {
         out.add(StreamQuality(width: (h * 16 / 9).round(), height: h, url: u));
       }
     }
-    for (final key in [
-      'm3u8',
-      'stream_url_240p',
-      'stream_url_320p',
-      'stream_url_480p',
-      'stream_url_720p',
-      'stream_url_1080p',
-    ]) {
-      final m = RegExp(
-        '''['"]$key['"]\\s*:\\s*['"](https?[^"']+)['"]''',
-      ).firstMatch(html);
+    for (final re in _reNamedStreamUrls) {
+      final m = re.firstMatch(html);
       if (m != null) {
         final u = m.group(1)!.replaceAll(r'\/', '/');
         if (!_isPreviewUrl(u)) {
@@ -3226,6 +3217,15 @@ class GenericSiteApi {
     out.addAll(_extractStreams(html, base));
     return _filterPreviewStreams(out);
   }
+
+  static final List<RegExp> _reNamedStreamUrls = [
+    RegExp(r'''['"]m3u8['"]\s*:\s*['"](https?[^"']+)['"]'''),
+    RegExp(r'''['"]stream_url_240p['"]\s*:\s*['"](https?[^"']+)['"]'''),
+    RegExp(r'''['"]stream_url_320p['"]\s*:\s*['"](https?[^"']+)['"]'''),
+    RegExp(r'''['"]stream_url_480p['"]\s*:\s*['"](https?[^"']+)['"]'''),
+    RegExp(r'''['"]stream_url_720p['"]\s*:\s*['"](https?[^"']+)['"]'''),
+    RegExp(r'''['"]stream_url_1080p['"]\s*:\s*['"](https?[^"']+)['"]'''),
+  ];
 
   /// Kernel Video Sharing player used by current JavMix/JavGG mirrors.
   List<StreamQuality> _extractKvsStreams(String html, String base) {
